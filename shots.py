@@ -52,7 +52,11 @@ if os.path.isfile(video):
     app.processEvents()
 
 os.makedirs(os.path.join(BASE, "shots"), exist_ok=True)
+# 操作表示 (OSD) とA-B区間の緑表示が出た状態で撮る (v0.1.2)
+window.show_osd("ピッチ：1.5x")
+app.processEvents()
 window.grab().save(os.path.join(BASE, "shots", "01-main.png"))
+window.grab().save(os.path.join(BASE, "shots", "05-osd-ab.png"))
 
 window.show_video_info()
 app.processEvents()

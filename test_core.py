@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.1 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.2 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -95,7 +95,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.1")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.2")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "再生", "停止", "1.0x ▼",
@@ -330,6 +330,95 @@ check("ダブルクリックで再生状態は変わらない",
       window.player.playbackState(), state_before)
 window.toggle_fullscreen()
 app.processEvents()
+
+# --- v0.1.2: 速度ボタン幅・操作表示 (OSD)・A-Bシークバー表示 ---
+# 速度ボタン: 全表記が幅に収まる (実機で「2.0x」の「0」しか
+# 見えなかった不具合。文字幅+余白がボタン幅未満かで確かめる)
+for rate in tvp.PLAYBACK_RATES:
+    window.set_playback_rate(rate)
+    app.processEvents()
+    text_width = window.rate_btn.fontMetrics().horizontalAdvance(
+        window.rate_btn.text())
+    check("速度表記が収まる " + window.rate_btn.text(),
+          text_width + 24 <= window.rate_btn.width(), True)
+window.set_playback_rate(1.0)
+app.processEvents()
+
+# OSD: 再生・一時停止・早送り・巻き戻し・ピッチの4種
+window.player.pause()
+app.processEvents()
+window.toggle_play()
+check("OSD再生", (window.osd_label.isVisible(),
+                   window.osd_label.text()), (True, "再生"))
+window.toggle_play()
+check("OSD一時停止", window.osd_label.text(), "一時停止")
+window.step_seconds(5000)
+check("OSD早送り", window.osd_label.text(), "早送り 5秒")
+window.step_seconds(-1000)
+check("OSD巻き戻し", window.osd_label.text(), "巻き戻し 1秒")
+window.set_playback_rate(1.5)
+check("OSDピッチ形式", window.osd_label.text(), "ピッチ：1.5x")
+window.set_playback_rate(1.0)
+# 連続操作では2秒を数え直す: 1.5秒後に操作し直したら、
+# さらに1.5秒後もまだ出ていて、その後消える (実時間)
+time.sleep(1.5)
+app.processEvents()
+window.step_seconds(1000)
+time.sleep(1.5)
+app.processEvents()
+check("OSD連続操作で数え直し", window.osd_label.isVisible(), True)
+osd_hidden = wait_for(lambda: not window.osd_label.isVisible(), 3.0)
+check("OSD約2秒で消える", osd_hidden, True)
+# 停止・A/B・音量では出さない (仕様に無い分は増やさない)
+window.stop_playback()
+app.processEvents()
+check("停止ではOSDなし", window.osd_label.isVisible(), False)
+
+# A-Bシークバー表示: 片方だけは印だけ、両方で帯、解除で消える
+def green_pixels(widget):
+    image = widget.grab().toImage()
+    count = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            c = image.pixelColor(x, y)
+            if c.green() > 150 and c.green() > c.red() + 60 \
+                    and c.green() > c.blue() + 30:
+                count += 1
+    return count
+
+window.player.setPosition(1000)
+window.set_ab_point("A")
+app.processEvents()
+check("Aだけ印", (window.seek_slider._ab_a_ratio is not None,
+                   window.seek_slider._ab_b_ratio), (True, None))
+check("A印が描かれる", green_pixels(window.seek_slider) > 0, True)
+window.player.setPosition(5000)
+window.set_ab_point("B")
+app.processEvents()
+check("A-B両方", (window.seek_slider._ab_a_ratio is not None,
+                   window.seek_slider._ab_b_ratio is not None),
+      (True, True))
+check("A-B帯が描かれる", green_pixels(window.seek_slider) > 50, True)
+window.clear_ab()
+app.processEvents()
+check("解除で印が消える",
+      (window.seek_slider._ab_a_ratio,
+       window.seek_slider._ab_b_ratio), (None, None))
+check("解除で緑が消える", green_pixels(window.seek_slider), 0)
+
+# 全画面でもOSDが出る
+window.toggle_fullscreen()
+app.processEvents()
+window.player.pause()
+window.toggle_play()
+app.processEvents()
+check("全画面でOSD表示", (window._fullscreen,
+                           window.osd_label.isVisible(),
+                           window.osd_label.text()),
+      (True, True, "再生"))
+window.toggle_fullscreen()
+app.processEvents()
+window.player.pause()
 
 window.close()
 app.processEvents()

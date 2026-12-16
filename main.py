@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.1
+# T_VideoPlayer (TVP) v0.1.2
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -65,7 +65,7 @@ def _enable_bundled_multimedia():
 _enable_bundled_multimedia()
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -84,6 +84,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSlider,
     QSpinBox,
+    QStyle,
+    QStyleOptionSlider,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -92,7 +94,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 BUILD_DATE = "2026-12-16"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -960,6 +962,70 @@ class DropVideoWidget(QVideoWidget):
         super().mouseDoubleClickEvent(event)
 
 
+class SeekSlider(QSlider):
+    """シークバー。A-B区間を緑で示す (2026-12-16 TDF決定)。
+
+    AからBの範囲は緑の帯、AとBの位置には緑の印を付ける。
+    片方だけ付けた時はその位置に印だけ出す。そうしないと
+    区間がどこか分からない、というTDFの指摘から。
+    """
+
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        # A・Bの位置 (動画全体に対する割合 0〜1)。未設定は None
+        self._ab_a_ratio = None
+        self._ab_b_ratio = None
+
+    def set_ab(self, a_ms, b_ms, duration_ms):
+        """A・Bの時刻 (ミリ秒) と動画の長さから印の位置を決める。"""
+        def ratio(ms):
+            if ms is None or not duration_ms or duration_ms <= 0:
+                return None
+            return max(0.0, min(1.0, ms / duration_ms))
+        self._ab_a_ratio = ratio(a_ms)
+        self._ab_b_ratio = ratio(b_ms)
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._ab_a_ratio is None and self._ab_b_ratio is None:
+            return
+        # 溝 (groove) の矩形をスタイルから取り、その上に重ねる
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        groove = self.style().subControlRect(
+            QStyle.ComplexControl.CC_Slider, option,
+            QStyle.SubControl.SC_SliderGroove, self)
+        if groove.width() <= 0:
+            return
+
+        def x_of(ratio):
+            return groove.left() + ratio * groove.width()
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # A-Bの範囲は緑の帯 (溝より少し太くして見分けやすく)
+        if self._ab_a_ratio is not None \
+                and self._ab_b_ratio is not None:
+            band_height = max(8, groove.height() + 4)
+            top = groove.center().y() - band_height // 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(46, 204, 113, 170))
+            painter.drawRoundedRect(
+                int(x_of(self._ab_a_ratio)), int(top),
+                max(2, int(x_of(self._ab_b_ratio)
+                           - x_of(self._ab_a_ratio))),
+                int(band_height), 3, 3)
+        # AとBの位置の印 (帯より濃い緑の縦線)
+        painter.setPen(QPen(QColor(0, 230, 118), 3))
+        for ratio in (self._ab_a_ratio, self._ab_b_ratio):
+            if ratio is None:
+                continue
+            x = int(x_of(ratio))
+            painter.drawLine(x, 1, x, self.height() - 2)
+        painter.end()
+
+
 # ----------------------------------------------------------------------
 # メイン画面 (映像がウィンドウいっぱい、下に再生まわり)
 # ----------------------------------------------------------------------
@@ -1066,6 +1132,24 @@ class MainWindow(mc.FamilyMainWindow):
         self._watch_video_drops(self.video)
         root.addWidget(self.video, 1)
 
+        # 操作表示 (OSD): 操作したら映像の左上に半透明で
+        # 約2秒出す (2026-12-16 TDF決定)。出すのは再生・
+        # 一時停止・早送り・巻き戻し・速度変更 (「ピッチ：1.5x」)
+        # の4種だけ。レイアウトには入れず映像の上に重ねるので、
+        # 全画面でも同じ位置に出る。マウス操作は邪魔しない
+        self.osd_label = QLabel("", central)
+        self.osd_label.setStyleSheet(
+            "background: rgba(0, 0, 0, 160); color: #ffffff;"
+            " border-radius: 6px; padding: 6px 14px;"
+            " font-size: 18pt; font-weight: bold;")
+        self.osd_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.osd_label.hide()
+        self._osd_timer = QTimer(self)
+        self._osd_timer.setSingleShot(True)
+        self._osd_timer.setInterval(2000)
+        self._osd_timer.timeout.connect(self.osd_label.hide)
+
         # シークバーと再生まわりは1つの部品にまとめる。
         # 全画面ではこれを映像の下に重ねて出し入れする
         self.controls_panel = QWidget()
@@ -1073,7 +1157,7 @@ class MainWindow(mc.FamilyMainWindow):
         panel_layout = QVBoxLayout(self.controls_panel)
         panel_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.setEnabled(False)
         self.seek_slider.sliderPressed.connect(self._seek_started)
@@ -1130,7 +1214,11 @@ class MainWindow(mc.FamilyMainWindow):
             self.frame_fwd_btn, self.fwd1_btn, self.fwd5_btn,
             self.ab_a_btn, self.ab_b_btn, self.ab_clear_btn,
         ]
-        widths = {id(self.play_btn): 80, id(self.rate_btn): 64,
+        # 速度ボタンは「0.25x ▼」まで全部見える幅にする。
+        # 64px では実機で「2.0x」の「0」しか見えなかった
+        # (2026-12-16 TDF指摘)。Windows の文字幅でも余るよう
+        # 余裕を持たせる
+        widths = {id(self.play_btn): 80, id(self.rate_btn): 96,
                   id(self.stop_btn): 56, id(self.ab_a_btn): 40,
                   id(self.ab_b_btn): 40, id(self.ab_clear_btn): 56}
         for btn in self.transport_btns:
@@ -1490,6 +1578,26 @@ class MainWindow(mc.FamilyMainWindow):
         if self._info_dialog is not None:
             self._info_dialog.set_info(info)
 
+    # --- 操作表示 (OSD) ---
+
+    def show_osd(self, text):
+        """映像の左上に半透明で約2秒出す (2026-12-16)。
+
+        連続操作では表示を更新して2秒を数え直す。
+        """
+        self.osd_label.setText(text)
+        self.osd_label.adjustSize()
+        self._place_osd()
+        self.osd_label.show()
+        self.osd_label.raise_()
+        self._osd_timer.start()
+
+    def _place_osd(self):
+        # 映像の左上から少し内側。親は中央部品なので、
+        # 映像の位置を中央部品座標へ直して置く
+        pos = self.video.mapTo(self._central, QPoint(16, 16))
+        self.osd_label.move(pos)
+
     def toggle_play(self):
         # 再生ボタン・画面クリック・スペースキー共通。
         # 未読込・中止後は動かさない
@@ -1499,6 +1607,7 @@ class MainWindow(mc.FamilyMainWindow):
                 QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
             self._save_resume()
+            self.show_osd("一時停止")
         else:
             # 見終わった状態から再生したら頭から
             duration = self.player.duration()
@@ -1507,6 +1616,7 @@ class MainWindow(mc.FamilyMainWindow):
                 self._last_position = 0
                 self._resume_cleared = False
             self.player.play()
+            self.show_osd("再生")
 
     def stop_playback(self):
         # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
@@ -1534,6 +1644,10 @@ class MainWindow(mc.FamilyMainWindow):
         self._update_ab_label()
 
     def _update_ab_label(self):
+        # シークバーの緑の帯と印も一緒に更新する (2026-12-16)。
+        # 解除・別動画では両方 None になって消える
+        self.seek_slider.set_ab(
+            self._ab_a, self._ab_b, self.player.duration())
         if self._ab_a is None and self._ab_b is None:
             self.ab_label.setText("")
             return
@@ -1640,6 +1754,8 @@ class MainWindow(mc.FamilyMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._place_controls()
+        if self.osd_label.isVisible():
+            self._place_osd()
 
     def mouseMoveEvent(self, event):
         self._mouse_moved(event.globalPosition().toPoint())
@@ -1681,6 +1797,9 @@ class MainWindow(mc.FamilyMainWindow):
         self._last_position = target
         self.player.setPosition(target)
         self._update_time_label(target, self.player.duration())
+        seconds = abs(delta_ms) // 1000
+        self.show_osd("%s %d秒" % (
+            "早送り" if delta_ms > 0 else "巻き戻し", seconds))
 
     def keyPressEvent(self, event):
         # スペースで再生/一時停止、Alt+Enter / F11 で全画面切替、
@@ -1733,6 +1852,8 @@ class MainWindow(mc.FamilyMainWindow):
 
     def _duration_changed(self, duration):
         self._update_time_label(self.player.position(), duration)
+        # 長さが分かったらA-Bの印の位置も決め直す
+        self.seek_slider.set_ab(self._ab_a, self._ab_b, duration)
 
     def _position_changed(self, position):
         duration = self.player.duration()
@@ -1781,6 +1902,8 @@ class MainWindow(mc.FamilyMainWindow):
         self.rate_btn.setText(format_playback_rate(rate) + " ▼")
         for r, action in self.rate_actions.items():
             action.setChecked(r == rate)
+        # 速度の表示は「ピッチ：1.5x」の形 (2026-12-16 TDF指定)
+        self.show_osd("ピッチ：%s" % format_playback_rate(rate))
 
     def _volume_changed(self, value):
         # 保存しない。次回起動も50%から始める

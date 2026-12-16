@@ -1,4 +1,4 @@
-# TVP v0.1.1 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.2 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -34,7 +34,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.1")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.2")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][5], "1.0x ▼")
