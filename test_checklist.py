@@ -1,4 +1,4 @@
-# TVP v0.1.2 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.3 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -34,17 +34,17 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.2")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.3")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
-check("速度表示", [b.text() for b in window.transport_btns][5], "1.0x ▼")
+check("速度表示", [b.text() for b in window.transport_btns][5], "ピッチ：1.0x ▼")
 menus = {a.text(): [x.text() for x in a.menu().actions()] for a in window.menuBar().actions() if a.menu()}
 check("メニュー構成", list(menus), ["ファイル", "表示", "設定"])
 check("表示メニューは情報のみ(字幕なし)", menus["表示"], ["情報"])
 btn_texts = [b.text() for b in window.findChildren(QPushButton)]
 check("字幕ボタンなし", any("字幕" in t for t in btn_texts), False)
 check("再生列の並び", [b.text() for b in window.transport_btns],
-      ["◀ 5S","◀ 1S","◀ 1F","再生","停止","1.0x ▼","1F ▶","1S ▶","5S ▶","A","B","解除"])
+      ["◀ 5S","◀ 1S","◀ 1F","再生","■ 停止","ピッチ：1.0x ▼","1F ▶","1S ▶","5S ▶","A","B","解除"])
 
 VIDEO = "/tmp/tvp-test/silent.mp4"
 tvp.STORE.set("resume_positions", tvp.resume_remove(tvp.STORE.get("resume_positions"), VIDEO))
@@ -159,5 +159,59 @@ send_key(Qt.Key.Key_Escape); app.processEvents()
 check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
+
+# --- v0.1.3 レイアウト (layout_l の形) ---
+# 全画面ボタンがあって、動画なしでも押せる
+check("全画面ボタン", window.fullscreen_btn.text(), "全画面")
+check("全画面ボタン有効", window.fullscreen_btn.isEnabled(), True)
+# 再生ボタンは大きな丸 (104x104)
+check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (104, 104))
+# 配置関係: 全画面は再生の上、停止は再生の下、
+# 巻き戻し系は再生の左、早送り系は再生の右
+def center(w):
+    p = w.mapTo(window, w.rect().center())
+    return p.x(), p.y()
+px, py = center(window.play_btn)
+check("全画面は再生の上", center(window.fullscreen_btn)[1] < py, True)
+check("停止は再生の下", center(window.stop_btn)[1] > py, True)
+check("5S戻しは再生の左上", center(window.back5_btn)[0] < px and center(window.back5_btn)[1] < py, True)
+check("1S戻しは再生の左", center(window.back1_btn)[0] < px, True)
+check("1F戻しは再生の左下", center(window.frame_back_btn)[0] < px and center(window.frame_back_btn)[1] > py, True)
+check("5S送りは再生の右上", center(window.fwd5_btn)[0] > px and center(window.fwd5_btn)[1] < py, True)
+check("1F送りは再生の右下", center(window.frame_fwd_btn)[0] > px and center(window.frame_fwd_btn)[1] > py, True)
+# 右側の縦並び: 音量・ピッチ・A・B・解除・A-B時間
+check("ピッチは音量の下", center(window.rate_btn)[1] > center(window.volume_slider)[1], True)
+check("Aはピッチの下", center(window.ab_a_btn)[1] > center(window.rate_btn)[1], True)
+check("A-B時間はABボタンの下", center(window.ab_label)[1] > center(window.ab_a_btn)[1], True)
+check("右側は再生より右", center(window.rate_btn)[0] > px, True)
+# 狭くしてもボタンが重ならない (最小サイズ)
+window.resize(900, 620)
+app.processEvents()
+rects = []
+for b in window.transport_btns + [window.fullscreen_btn]:
+    r = b.geometry()
+    tl = b.mapTo(window, r.topLeft())
+    rects.append((b.text(), tl.x(), tl.y(), tl.x() + r.width(), tl.y() + r.height()))
+overlap = []
+for i in range(len(rects)):
+    for j in range(i + 1, len(rects)):
+        a, c = rects[i], rects[j]
+        if a[1] < c[3] and c[1] < a[3] and a[2] < c[4] and c[2] < a[4]:
+            overlap.append((a[0], c[0]))
+check("最小サイズで重なりなし", overlap, [])
+window.resize(1180, 760)
+app.processEvents()
+# 全画面ボタンで入って、全画面中もボタンで抜けられる
+window.fullscreen_btn.click()
+app.processEvents()
+check("全画面ボタンで全画面", window._fullscreen, True)
+check("全画面入直後は非表示", window.controls_panel.isVisible(), False)
+window._show_controls()
+app.processEvents()
+check("全画面コントロール表示", window.controls_panel.isVisible(), True)
+window.fullscreen_btn.click()
+app.processEvents()
+check("全画面ボタンで抜ける", window._fullscreen, False)
+
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

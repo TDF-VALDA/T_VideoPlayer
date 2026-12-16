@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.2
+# T_VideoPlayer (TVP) v0.1.3
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -94,7 +94,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 BUILD_DATE = "2026-12-16"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -1036,6 +1036,8 @@ class MainWindow(mc.FamilyMainWindow):
         super().__init__()
         self.setWindowTitle("%s v%s" % (APP_NAME, VERSION))
         self.resize(1180, 760)
+        # レイアウトが崩れない最小の大きさ (2026-12-16)
+        self.setMinimumSize(900, 620)
         # ドロップはメイン画面で受け付け、位置が黒い再生画面の
         # 範囲内の時だけ受理する (HVE と同じ形)
         self.setAcceptDrops(True)
@@ -1164,10 +1166,19 @@ class MainWindow(mc.FamilyMainWindow):
         self.seek_slider.sliderReleased.connect(self._seek_finished)
         panel_layout.addWidget(self.seek_slider)
 
+        # 時刻表示はシークバーの下の左側に出す
+        time_row = QHBoxLayout()
+        self.time_label = QLabel("0:00.000 / 0:00")
+        time_row.addWidget(self.time_label)
+        time_row.addStretch()
+        panel_layout.addLayout(time_row)
+
+        # レイアウト (2026-12-16 TDF決定、layout_l の形):
+        # 左側は真ん中に大きな丸い再生ボタン、上に全画面、
+        # 下に停止、左右に弧状に送りボタン。
+        # 右側は音量・ピッチ・A・B・解除・A-B時間の縦並び。
+        # 操作部分の縦幅が広くなるのは承認済み
         controls = QHBoxLayout()
-        # 並び: ◀5S・◀1S・◀1F・再生/一時停止・停止・速度・
-        # 1F▶・1S▶・5S▶・A・B・解除
-        # (停止とA・B・解除の位置は仮置き。画面を見て決める分)
         self.back5_btn = QPushButton("◀ 5S")
         self.back5_btn.clicked.connect(lambda: self.step_seconds(-5000))
         self.back1_btn = QPushButton("◀ 1S")
@@ -1176,11 +1187,17 @@ class MainWindow(mc.FamilyMainWindow):
         self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
         self.play_btn = QPushButton("再生")
         self.play_btn.clicked.connect(self.toggle_play)
+        # 全画面ボタン (2026-12-16 TDF決定)。停止と対の位置。
+        # 動画を開いていなくても押せる。全画面中も押せて抜けられる
+        self.fullscreen_btn = QPushButton("全画面")
+        self.fullscreen_btn.setToolTip("全画面表示の切り替え")
+        self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
         # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
-        self.stop_btn = QPushButton("停止")
+        self.stop_btn = QPushButton("■ 停止")
         self.stop_btn.clicked.connect(self.stop_playback)
-        # 再生ボタンの右に速度ボタン (HVE と同じ形)
-        self.rate_btn = QPushButton("1.0x ▼")
+        # ピッチボタンは右側の縦並びに入る。
+        # 表記は「ピッチ：1.0x ▼」形式 (2026-12-16 TDF決定)
+        self.rate_btn = QPushButton("ピッチ：1.0x ▼")
         self.rate_btn.setToolTip("再生速度")
         self.rate_menu = QMenu(self.rate_btn)
         self.rate_actions = {}
@@ -1214,32 +1231,77 @@ class MainWindow(mc.FamilyMainWindow):
             self.frame_fwd_btn, self.fwd1_btn, self.fwd5_btn,
             self.ab_a_btn, self.ab_b_btn, self.ab_clear_btn,
         ]
-        # 速度ボタンは「0.25x ▼」まで全部見える幅にする。
-        # 64px では実機で「2.0x」の「0」しか見えなかった
-        # (2026-12-16 TDF指摘)。Windows 実機の文字幅では
-        # 「0.25x ▼」が84pxあったので、余白込みで112pxにする
-        widths = {id(self.play_btn): 80, id(self.rate_btn): 112,
-                  id(self.stop_btn): 56, id(self.ab_a_btn): 40,
-                  id(self.ab_b_btn): 40, id(self.ab_clear_btn): 56}
         for btn in self.transport_btns:
             btn.setEnabled(False)
-            # ボタンは小さめに、特に幅を詰める (HVE と同じ形)。
-            # 再生/一時停止だけ文字数分を確保する
-            btn.setFixedWidth(widths.get(id(btn), 56))
-            controls.addWidget(btn)
-        self.time_label = QLabel("0:00.000 / 0:00")
-        controls.addWidget(self.time_label)
-        # A・Bの時刻は時刻表示の近くに出す (2026-12-16)
-        self.ab_label = QLabel("")
-        controls.addWidget(self.ab_label)
+        # 送りボタンは弧状に置く。ボタン同士の隙間は少し開ける
+        for btn in (self.back5_btn, self.back1_btn,
+                    self.frame_back_btn, self.frame_fwd_btn,
+                    self.fwd1_btn, self.fwd5_btn):
+            btn.setFixedSize(96, 48)
+        self.fullscreen_btn.setFixedSize(130, 36)
+        self.stop_btn.setFixedSize(130, 36)
+        # 再生ボタンは大きな丸。緑地に白文字で、無効時は灰色
+        self.play_btn.setFixedSize(104, 104)
+        self.play_btn.setStyleSheet(
+            "QPushButton { background: #2eaa5a; color: #ffffff;"
+            " border: 3px solid #dcffe6; border-radius: 52px;"
+            " font-weight: bold; }"
+            "QPushButton:disabled { background: #5a626e;"
+            " color: #c8ccd2; border-color: #8a929e; }"
+            "QPushButton:pressed { background: #258a49; }")
+        left_grid = QGridLayout()
+        left_grid.setHorizontalSpacing(8)
+        left_grid.setVerticalSpacing(8)
+        # 列幅: 外側・内側・中央・内側・外側
+        for col, width in enumerate((96, 96, 130, 96, 96)):
+            left_grid.setColumnMinimumWidth(col, width)
+        left_grid.addWidget(self.fullscreen_btn, 0, 2,
+                            Qt.AlignmentFlag.AlignCenter)
+        left_grid.addWidget(self.back5_btn, 1, 1)
+        left_grid.addWidget(self.fwd5_btn, 1, 3)
+        left_grid.addWidget(self.back1_btn, 2, 0)
+        left_grid.addWidget(self.play_btn, 1, 2, 3, 1,
+                            Qt.AlignmentFlag.AlignCenter)
+        left_grid.addWidget(self.fwd1_btn, 2, 4)
+        left_grid.addWidget(self.frame_back_btn, 3, 1)
+        left_grid.addWidget(self.frame_fwd_btn, 3, 3)
+        left_grid.addWidget(self.stop_btn, 4, 2,
+                            Qt.AlignmentFlag.AlignCenter)
+        controls.addLayout(left_grid)
         controls.addStretch()
-        controls.addWidget(QLabel("音量"))
+
+        # 右側: 音量・ピッチ・A・B・解除・A-B時間を縦に並べる
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        volume_row = QHBoxLayout()
+        volume_row.addWidget(QLabel("音量"))
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(max(0, min(100, volume)))
-        self.volume_slider.setFixedWidth(100)
+        self.volume_slider.setFixedWidth(180)
         self.volume_slider.valueChanged.connect(self._volume_changed)
-        controls.addWidget(self.volume_slider)
+        volume_row.addWidget(self.volume_slider)
+        right_col.addLayout(volume_row)
+        # ピッチボタンは「ピッチ：0.25x ▼」まで全部見える幅。
+        # 右側の並びの幅 (240px) に合わせる
+        self.rate_btn.setFixedSize(240, 44)
+        right_col.addWidget(self.rate_btn)
+        ab_row = QHBoxLayout()
+        ab_row.setSpacing(8)
+        self.ab_a_btn.setFixedSize(64, 44)
+        self.ab_b_btn.setFixedSize(64, 44)
+        self.ab_clear_btn.setFixedSize(96, 44)
+        ab_row.addWidget(self.ab_a_btn)
+        ab_row.addWidget(self.ab_b_btn)
+        ab_row.addWidget(self.ab_clear_btn)
+        right_col.addLayout(ab_row)
+        # A・Bの時刻はA・B・解除ボタンの下に出す (2026-12-16)
+        self.ab_label = QLabel("")
+        self.ab_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ab_label.setFixedWidth(240)
+        right_col.addWidget(self.ab_label)
+        right_col.addStretch()
+        controls.addLayout(right_col)
         panel_layout.addLayout(controls)
         root.addWidget(self.controls_panel)
         # 全画面でコントロール上をマウスが動いた分も拾う
@@ -1899,7 +1961,7 @@ class MainWindow(mc.FamilyMainWindow):
             return
         self.playback_rate = rate
         self.player.setPlaybackRate(rate)
-        self.rate_btn.setText(format_playback_rate(rate) + " ▼")
+        self.rate_btn.setText("ピッチ：" + format_playback_rate(rate) + " ▼")
         for r, action in self.rate_actions.items():
             action.setChecked(r == rate)
         # 速度の表示は「ピッチ：1.5x」の形 (2026-12-16 TDF指定)
