@@ -1,0 +1,1803 @@
+# -*- coding: utf-8 -*-
+# T_VideoPlayer (TVP) v0.1.0
+#
+# 動画プレイヤー T_VideoPlayer の最初の形です。
+# HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
+# 編集用の余白 (左の情報パネル・右と下の仮置き) を無くし、
+# 映像をウィンドウいっぱいに広げた「見るための」アプリです
+# (2026-12-16、TDF決定)。
+#
+# HVE との違い:
+# - 開く・ドロップしたら即再生する (HVE は編集ソフトなので
+#   一時停止で開く。プレイヤーは即再生、2026-12-16 TDF)
+# - 同じ動画は前の位置から続き再生する (パスで1000本まで)
+# - A・B・解除ボタンで指定区間を無限リピートする
+# - 停止ボタンがある (止めて頭に戻り、続き位置を消す)
+# - 動画情報は常時表示せず、表示＞情報 で別窓に出す
+# - MP4 以外 (mkv、webm 等) も再生できる
+# - 全画面表示がある (ダブルクリック / Alt+Enter / F11)。
+#   全画面ではボタンとシークバーが消え、マウスを動かした
+#   時だけ下に出て、止まって3秒で消える
+# - 字幕はまだ出さない (見た目が HVE 側で決まるまで)
+#
+# 見た目や作法は兄弟アプリと家族共通部品 (mytools_common) に
+# 揃えています。再生は QtMultimedia (QMediaPlayer +
+# QVideoWidget) を使います。共用置き場の Python には
+# QtMultimedia が入っていないため、同梱 python フォルダ側の
+# PySide6 に足した分を読みに行きます
+# (_enable_bundled_multimedia 参照)。
+
+import os
+import struct
+import sys
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _enable_bundled_multimedia():
+    """同梱 python の PySide6 に足した QtMultimedia を読めるようにする。
+
+    ランチャーは共用置き場の Python を先に探すが、そちらには
+    QtMultimedia (PySide6-Addons 側) が入っていない。そこで
+    アプリの隣の python フォルダにある PySide6 を、読み込み先の
+    後ろへ足しておく。共用側に将来入れば、そちらが先に使われる。
+    """
+    local_pyside = os.path.join(
+        BASE_DIR, "python", "Lib", "site-packages", "PySide6")
+    if not os.path.isdir(local_pyside):
+        return
+    try:
+        import PySide6
+    except ImportError:
+        return
+    if local_pyside not in list(PySide6.__path__):
+        PySide6.__path__.append(local_pyside)
+    if sys.platform == "win32":
+        # Qt6Multimedia.dll や ffmpeg 系 DLL の置き場所を伝える
+        try:
+            os.add_dll_directory(local_pyside)
+        except (AttributeError, OSError):
+            pass
+        os.environ["PATH"] = (local_pyside + os.pathsep
+                              + os.environ.get("PATH", ""))
+
+
+_enable_bundled_multimedia()
+
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
+from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+import mytools_common as mc
+
+APP_NAME = "T_VideoPlayer (TVP)"
+VERSION = "0.1.0"
+BUILD_DATE = "2026-12-16"
+DEFAULT_FONT_SIZE = 14
+# 音量は起動時いつも50%から始める (MAXだとびっくりするため、
+# 2026-12-15 TDF指示)。前回の音量は覚えない
+DEFAULT_VOLUME = 50
+# 再生速度の選択肢。起動中は保持し、再起動で1.0に戻す
+# (2026-12-15 TDF指示)。ピッチ補正は有効にする
+PLAYBACK_RATES = (0.25, 0.5, 1.0, 1.25, 1.5, 1.75, 2.0)
+DEFAULT_PLAYBACK_RATE = 1.0
+
+
+def format_playback_rate(rate):
+    """速度表示 (1.0x の形)。"""
+    text = "%g" % rate
+    if "." not in text:
+        text += ".0"
+    return text + "x"
+
+SETTINGS_PATH = os.path.join(BASE_DIR, "settings.json")
+ICON_PNG_PATH = os.path.join(BASE_DIR, "tvp_icon.png")
+# 受け付ける動画の拡張子 (2026-12-16 TDF決定)
+SUPPORTED_EXTS = (".mp4", ".m4v", ".mov", ".mkv", ".webm",
+                  ".avi", ".wmv", ".mpg", ".mpeg", ".ts")
+# 箱 (ボックス) を読んで情報を取れる形式
+BOX_FORMAT_EXTS = (".mp4", ".m4v", ".mov")
+# 続き再生を覚える本数。超えたら古い順に消す (2026-12-16)
+RESUME_LIMIT = 1000
+
+# スクロールバーは家族統一 (2026-12-05色味、2026-12-12端ボタン)。
+# 端に▲▼◀▶ボタンを付け、縦は1行ずつ、横は1列分跳ばず
+# ピクセル単位で約30pxずつ動かす (兄弟共通ルール)。
+SCROLL_H_STEP_PX = 30
+_SCROLL_ARROWS = {
+    "up": "iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAYAAACprHcmAAAAMUlEQVR4nGNgoCu4c+fOf2ziTLgUYtOAoRgfQFGMbho6nwmXBDZx0p2By1RCtlIPAACGLiA4TfKooAAAAABJRU5ErkJggg==",
+    "down": "iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAYAAACprHcmAAAAPUlEQVR4nGNgoBVgZGBgYLhz585/QgpVVFQYmWAMQgoZGBgYmEhxBlwxLtORxZlwSWDjk+QMrICY0KEuAABrDQotiJqn/QAAAABJRU5ErkJggg==",
+    "left": "iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAYAAACprHcmAAAARElEQVR4nGNgoCa4c+fOfxibiViFDAwMDCzEKMJpMi6FKCbjU4RhsoqKCqOKigojUYqRNRGyASu4c+fOf2Kch6KBLJsAMy8d8Cw1lZgAAAAASUVORK5CYII=",
+    "right": "iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAYAAACprHcmAAAAQElEQVR4nGNgIAfcuXPnPyE1TKRoYEIXuHPnzn9cmjAU47MFp2JstrDgU6yiosJIlMnoCrGajE0RVvcRVEQKAACwwh3yiTSuWQAAAABJRU5ErkJggg==",
+}
+
+
+def _scroll_arrow_paths():
+    """矢印PNGを一時フォルダへ書き出し、パス辞書を返す。"""
+    import base64
+    import tempfile
+    folder = os.path.join(tempfile.gettempdir(), "mytools_scroll_arrows")
+    os.makedirs(folder, exist_ok=True)
+    paths = {}
+    for name, data in _SCROLL_ARROWS.items():
+        path = os.path.join(folder, "arrow_%s.png" % name)
+        if not os.path.exists(path):
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(data))
+        paths[name] = path.replace(chr(92), "/")
+    return paths
+
+
+def scrollbar_style():
+    """端ボタン付きスクロールバーのスタイルシートを返す。"""
+    p = _scroll_arrow_paths()
+    return """
+QScrollBar:vertical {
+    background: #1e1e1e; width: 16px; margin: 16px 0 16px 0;
+}
+QScrollBar::handle:vertical {
+    background: #8a8a8a; min-height: 30px; border-radius: 6px;
+}
+QScrollBar::handle:vertical:hover { background: #aaaaaa; }
+QScrollBar::sub-line:vertical, QScrollBar::add-line:vertical {
+    background: #3a3a3a; height: 16px; width: 16px;
+    subcontrol-origin: margin;
+}
+QScrollBar::sub-line:vertical { subcontrol-position: top; }
+QScrollBar::add-line:vertical { subcontrol-position: bottom; }
+QScrollBar::sub-line:vertical:hover,
+QScrollBar::add-line:vertical:hover { background: #555555; }
+QScrollBar::up-arrow:vertical { image: url(%(up)s); width: 11px; height: 11px; }
+QScrollBar::down-arrow:vertical { image: url(%(down)s); width: 11px; height: 11px; }
+QScrollBar:horizontal {
+    background: #1e1e1e; height: 16px; margin: 0 16px 0 16px;
+}
+QScrollBar::handle:horizontal {
+    background: #8a8a8a; min-width: 30px; border-radius: 6px;
+}
+QScrollBar::handle:horizontal:hover { background: #aaaaaa; }
+QScrollBar::sub-line:horizontal, QScrollBar::add-line:horizontal {
+    background: #3a3a3a; width: 16px; height: 16px;
+    subcontrol-origin: margin;
+}
+QScrollBar::sub-line:horizontal { subcontrol-position: left; }
+QScrollBar::add-line:horizontal { subcontrol-position: right; }
+QScrollBar::sub-line:horizontal:hover,
+QScrollBar::add-line:horizontal:hover { background: #555555; }
+QScrollBar::left-arrow:horizontal { image: url(%(left)s); width: 11px; height: 11px; }
+QScrollBar::right-arrow:horizontal { image: url(%(right)s); width: 11px; height: 11px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+""" % p
+
+
+def apply_scroll_steps(widget):
+    """一覧・テキスト欄の端ボタン動き量を家族共通にそろえる。
+
+    縦は1行ずつ (部品の行単位)、横は約30pxずつ。
+    """
+    vbar = widget.verticalScrollBar()
+    if vbar is not None:
+        vbar.setSingleStep(1)
+    hbar = widget.horizontalScrollBar()
+    if hbar is not None:
+        hbar.setSingleStep(SCROLL_H_STEP_PX)
+
+
+SCROLLBAR_STYLE = scrollbar_style()
+
+STORE = mc.Store(SETTINGS_PATH, {
+    "font_size": DEFAULT_FONT_SIZE,
+    "last_input_dir": "",
+    # 続き再生の位置 ([パス, ミリ秒] の並び。古い順)
+    "resume_positions": [],
+})
+mc.bind_store(STORE)
+
+
+# ----------------------------------------------------------------------
+# 画面とは独立した小さな判定 (テスト対象)
+# ----------------------------------------------------------------------
+
+def format_time(ms):
+    """ミリ秒を 0:00 / 1:23:45 の形にする。負の値は 0:00。"""
+    total = max(0, int(ms)) // 1000
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+    if hours:
+        return "%d:%02d:%02d" % (hours, minutes, seconds)
+    return "%d:%02d" % (minutes, seconds)
+
+
+DEFAULT_FPS = 30.0
+
+
+def frame_step_ms(fps):
+    """1フレーム分の時間をミリ秒で返す。
+
+    fps が取れない・おかしい場合は 30fps 換算 (約33ミリ秒) にする。
+    """
+    try:
+        fps = float(fps)
+    except (TypeError, ValueError):
+        fps = 0.0
+    if fps <= 0 or fps > 1000:
+        fps = DEFAULT_FPS
+    return max(1, int(round(1000.0 / fps)))
+
+
+def frame_step_target(position, duration, fps, direction):
+    """コマ送り先の時刻 (ミリ秒)。direction は +1 (進む) / -1 (戻る)。
+
+    先頭より前、末尾より後へは行かない。
+    """
+    target = int(position) + (1 if direction >= 0 else -1) * frame_step_ms(fps)
+    target = max(0, target)
+    if duration and int(duration) > 0:
+        target = min(target, int(duration))
+    return target
+
+
+def seek_target(position, duration, delta_ms):
+    """秒移動先の時刻 (ミリ秒)。先頭・末尾を超えない。"""
+    target = int(position) + int(delta_ms)
+    target = max(0, target)
+    if duration and int(duration) > 0:
+        target = min(target, int(duration))
+    return target
+
+
+def format_time_ms(ms):
+    """現在時刻用。コマ送りが見えるようミリ秒まで出す (0:01.234)。"""
+    ms = max(0, int(ms))
+    return "%s.%03d" % (format_time(ms), ms % 1000)
+
+
+def video_error(path):
+    """動画として開けない理由を返す。開ける形なら None。
+
+    中身のコーデックまではここでは見ない (再生側のエラーで知らせる)。
+    """
+    if not path:
+        return "ファイルが指定されていません。"
+    if not os.path.isfile(path):
+        return "ファイルが見つかりません。\n" + path
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in SUPPORTED_EXTS:
+        return ("対応していない形式です。\n%s\n拡張子が %s です。\n"
+                "対応形式: %s"
+                % (path, ext or "(なし)",
+                   "、".join(e[1:] for e in SUPPORTED_EXTS)))
+    return None
+
+
+# ----------------------------------------------------------------------
+# 続き再生とA-Bリピートの判定 (画面とは独立。テスト対象)
+# ----------------------------------------------------------------------
+
+def _resume_key(path):
+    """続き位置の照合キー (パスの表記ゆれをそろえる)。"""
+    return os.path.normcase(os.path.abspath(path)) if path else ""
+
+
+def resume_lookup(entries, path):
+    """覚えた続き位置 (ミリ秒) を返す。無ければ None。"""
+    key = _resume_key(path)
+    for entry in entries or []:
+        if len(entry) == 2 and _resume_key(entry[0]) == key:
+            try:
+                ms = int(entry[1])
+            except (TypeError, ValueError):
+                return None
+            return ms if ms > 0 else None
+    return None
+
+
+def resume_update(entries, path, ms, limit=RESUME_LIMIT):
+    """続き位置を覚えた新しい並びを返す (古い順、最大 limit 本)。
+
+    同じパスは新しい位置に置き換えて一番後ろへ回す。
+    ms が 0 以下なら覚えず、そのパスの記録を消す。
+    """
+    key = _resume_key(path)
+    rest = [list(e) for e in (entries or [])
+            if len(e) == 2 and _resume_key(e[0]) != key]
+    if ms and int(ms) > 0:
+        rest.append([os.path.abspath(path), int(ms)])
+    return rest[-limit:] if limit else rest
+
+
+def resume_remove(entries, path):
+    """そのパスの続き位置を消した並びを返す。"""
+    return resume_update(entries, path, 0)
+
+
+def ab_set(a_ms, b_ms, position, which):
+    """A / B ボタンで区間を設定した (始点, 終点) を返す。
+
+    which は "A" か "B"。終点が始点より前になったら入れ替えて
+    区間にする (2026-12-16 TDF決定)。
+    """
+    position = max(0, int(position))
+    if which == "A":
+        a_ms = position
+    else:
+        b_ms = position
+    if a_ms is not None and b_ms is not None and b_ms < a_ms:
+        a_ms, b_ms = b_ms, a_ms
+    return a_ms, b_ms
+
+
+def ab_should_repeat(a_ms, b_ms, last_position, position, playing):
+    """終点を過ぎたので始点へ戻すべきかを返す。
+
+    区間の中を再生していて終点を跨いだ時だけ True。区間の外へ
+    シークした場合は跨いだことにならない (last_position が
+    区間外にある) ので引き戻さない (2026-12-16 TDF決定)。
+    """
+    if a_ms is None or b_ms is None or not playing:
+        return False
+    return last_position < b_ms <= position
+
+
+# ----------------------------------------------------------------------
+# 動画の基本情報 (表示＞情報 の別窓に出す。2026-12-16 TDF決定)
+#
+# QtMultimedia のメタデータだけではチャンネル数やサンプルレート等
+# が取れないため、MP4 の箱 (ボックス) を直接読んで取る。取れない
+# 項目は None のままにし、表示は「-」にする (推測で埋めない)。
+# ----------------------------------------------------------------------
+
+VIDEO_INFO_ITEMS = [
+    ("file_format", "ファイル形式"),
+    ("duration", "長さ"),
+    ("resolution", "解像度"),
+    ("frame_rate", "フレーム率"),
+    ("video_codec", "映像コーデック"),
+    ("video_bitrate", "映像ビットレート"),
+    ("total_bitrate", "総ビットレート"),
+    ("audio_codec", "音声コーデック"),
+    ("audio_bitrate", "音声ビットレート"),
+    ("channels", "チャンネル"),
+    ("sample_rate", "サンプルレート"),
+    ("file_size", "ファイルサイズ"),
+]
+
+_CODEC_NAMES = {
+    "avc1": "H.264 (avc1)",
+    "avc3": "H.264 (avc3)",
+    "hev1": "H.265 (hev1)",
+    "hvc1": "H.265 (hvc1)",
+    "mp4v": "MPEG-4 (mp4v)",
+    "av01": "AV1 (av01)",
+    "vp09": "VP9 (vp09)",
+    "vp08": "VP8 (vp08)",
+    "mp4a": "MPEG-4 Audio (mp4a)",
+    "ac-3": "Dolby Digital (ac-3)",
+    "ec-3": "Dolby Digital Plus (ec-3)",
+    "alac": "Apple Lossless (alac)",
+    "Opus": "Opus",
+    "fLaC": "FLAC (fLaC)",
+    "samr": "AMR (samr)",
+    "sawb": "AMR-WB (sawb)",
+    ".mp3": "MP3 (.mp3)",
+    "mp3 ": "MP3",
+}
+
+
+def codec_name(fourcc):
+    """コーデックの4文字コードを読みやすい名前にする。"""
+    if not fourcc:
+        return None
+    return _CODEC_NAMES.get(fourcc, fourcc)
+
+
+def format_bitrate(bps):
+    """ビット/秒を 346kbps の形にする。取れなければ「-」。"""
+    try:
+        bps = float(bps)
+    except (TypeError, ValueError):
+        return "-"
+    if bps <= 0:
+        return "-"
+    if bps >= 1000 * 1000:
+        return "%.2fMbps" % (bps / (1000 * 1000))
+    return "%dkbps" % int(round(bps / 1000))
+
+
+def format_file_size(size):
+    """バイト数を 123.4 MB の形にする。取れなければ「-」。"""
+    try:
+        size = float(size)
+    except (TypeError, ValueError):
+        return "-"
+    if size < 0:
+        return "-"
+    if size < 1024:
+        return "%d B" % int(size)
+    for unit in ("KB", "MB", "GB", "TB"):
+        size /= 1024
+        if size < 1024 or unit == "TB":
+            return "%.1f %s" % (size, unit)
+    return "-"
+
+
+def format_sample_rate(rate):
+    """Hz を 44.100 kHz の形にする。取れなければ「-」。"""
+    try:
+        rate = float(rate)
+    except (TypeError, ValueError):
+        return "-"
+    if rate <= 0:
+        return "-"
+    return "%.3f kHz" % (rate / 1000)
+
+
+def format_channels(channels):
+    """チャンネル数を 2 (ステレオ) の形にする。"""
+    try:
+        channels = int(channels)
+    except (TypeError, ValueError):
+        return "-"
+    if channels <= 0:
+        return "-"
+    names = {1: "モノラル", 2: "ステレオ"}
+    if channels in names:
+        return "%d (%s)" % (channels, names[channels])
+    return "%d" % channels
+
+
+def format_frame_rate(fps):
+    """fps を 30.00 フレーム/秒 の形にする。"""
+    try:
+        fps = float(fps)
+    except (TypeError, ValueError):
+        return "-"
+    if fps <= 0 or fps > 1000:
+        return "-"
+    return "%.2f フレーム/秒" % fps
+
+
+def video_info_texts(info):
+    """情報辞書を表示用の {キー: 文字} にする。無い項目は「-」。"""
+    info = info or {}
+    width = info.get("width")
+    height = info.get("height")
+    resolution = "-"
+    if width and height:
+        resolution = "%d×%d" % (int(width), int(height))
+    duration_ms = info.get("duration_ms")
+    return {
+        "file_format": info.get("file_format") or "-",
+        "duration": (format_time(duration_ms)
+                     if duration_ms else "-"),
+        "resolution": resolution,
+        "frame_rate": format_frame_rate(info.get("fps")),
+        "video_codec": info.get("video_codec") or "-",
+        "video_bitrate": format_bitrate(info.get("video_bitrate")),
+        "total_bitrate": format_bitrate(info.get("total_bitrate")),
+        "audio_codec": info.get("audio_codec") or "-",
+        "audio_bitrate": format_bitrate(info.get("audio_bitrate")),
+        "channels": format_channels(info.get("channels")),
+        "sample_rate": format_sample_rate(info.get("sample_rate")),
+        "file_size": format_file_size(info.get("file_size")),
+    }
+
+
+def _iter_boxes(f, start, end):
+    """MP4 の箱を (種類, 中身の開始位置, 中身の終わり) で順に返す。"""
+    pos = start
+    while pos + 8 <= end:
+        f.seek(pos)
+        header = f.read(8)
+        if len(header) < 8:
+            return
+        size, kind = struct.unpack(">I4s", header)
+        header_size = 8
+        if size == 1:
+            raw = f.read(8)
+            if len(raw) < 8:
+                return
+            size = struct.unpack(">Q", raw)[0]
+            header_size = 16
+        elif size == 0:
+            size = end - pos
+        if size < header_size or pos + size > end + 8:
+            return
+        yield kind.decode("latin-1"), pos + header_size, pos + size
+        pos += size
+
+
+def _read_at(f, pos, count):
+    f.seek(pos)
+    return f.read(count)
+
+
+def _parse_mvhd_mdhd(f, start, end):
+    """mvhd / mdhd から (timescale, duration) を取る。"""
+    data = _read_at(f, start, min(end - start, 32))
+    if len(data) < 20:
+        return None, None
+    version = data[0]
+    try:
+        if version == 1:
+            timescale, duration = struct.unpack(">IQ", data[20:32])
+        else:
+            timescale, duration = struct.unpack(">II", data[12:20])
+    except struct.error:
+        return None, None
+    return timescale or None, duration or None
+
+
+def _parse_esds_object_type(data):
+    """esds の中身から objectTypeIndication を取る (AAC判定用)。"""
+    # version/flags 4バイトの後に記述子が続く
+    pos = 4
+    while pos + 2 <= len(data):
+        tag = data[pos]
+        pos += 1
+        length = 0
+        for _ in range(4):
+            if pos >= len(data):
+                return None
+            byte = data[pos]
+            pos += 1
+            length = (length << 7) | (byte & 0x7F)
+            if not byte & 0x80:
+                break
+        if tag == 0x04 and pos < len(data):
+            return data[pos]
+        if tag == 0x03:
+            # ES_ID 2バイト + flags 1バイト (flags次第で追加あり)。
+            # 中の記述子へ進むため、ここでは飛ばさずに続ける
+            pos += 3
+            continue
+        pos += length
+    return None
+
+
+def _parse_stsd(f, start, end):
+    """stsd の最初の項目からコーデック等の手がかりを取る。"""
+    data = _read_at(f, start, end - start)
+    result = {}
+    if len(data) < 16:
+        return result
+    entry_count = struct.unpack(">I", data[4:8])[0]
+    if entry_count < 1:
+        return result
+    entry_size, kind = struct.unpack(">I4s", data[8:16])
+    kind = kind.decode("latin-1")
+    entry = data[8:8 + entry_size] if entry_size >= 8 else data[8:]
+    result["codec_fourcc"] = kind
+    if len(entry) >= 36:
+        # 映像項目は幅・高さが決まった位置にある。音声項目で
+        # 読むと意味が違うため、呼び側で種類を見て使い分ける
+        result["width"], result["height"] = struct.unpack(
+            ">HH", entry[32:36])
+        result["channels"] = struct.unpack(">H", entry[24:26])[0]
+        result["sample_rate"] = struct.unpack(
+            ">I", entry[32:36])[0] / 65536.0
+    if kind == "mp4a":
+        # esds の objectTypeIndication 0x40 は AAC
+        at = entry.find(b"esds")
+        if at >= 4:
+            esds_size = struct.unpack(
+                ">I", entry[at - 4:at])[0]
+            esds = entry[at + 4:at - 4 + esds_size]
+            if _parse_esds_object_type(esds) == 0x40:
+                result["codec_name_override"] = "AAC (mp4a)"
+    return result
+
+
+def _parse_stts(f, start, end):
+    """stts から (総サンプル数, 総時間[tick]) を取る。"""
+    data = _read_at(f, start, end - start)
+    if len(data) < 8:
+        return None, None
+    count = struct.unpack(">I", data[4:8])[0]
+    total_samples = 0
+    total_ticks = 0
+    pos = 8
+    for _ in range(count):
+        if pos + 8 > len(data):
+            break
+        samples, delta = struct.unpack(">II", data[pos:pos + 8])
+        total_samples += samples
+        total_ticks += samples * delta
+        pos += 8
+    return total_samples or None, total_ticks or None
+
+
+def _parse_stsz(f, start, end):
+    """stsz からサンプルの合計バイト数を取る。"""
+    data = _read_at(f, start, end - start)
+    if len(data) < 12:
+        return None
+    sample_size, count = struct.unpack(">II", data[4:12])
+    if sample_size:
+        return sample_size * count
+    entries = data[12:12 + count * 4]
+    usable = len(entries) // 4
+    if not usable:
+        return None
+    return sum(struct.unpack(">%dI" % usable, entries[:usable * 4]))
+
+
+def _parse_trak(f, start, end):
+    """trak 1本分の情報 (種類・コーデック・大きさ・時間等)。"""
+    track = {}
+    for kind, body, box_end in _iter_boxes(f, start, end):
+        if kind != "mdia":
+            continue
+        for sub, sub_body, sub_end in _iter_boxes(f, body, box_end):
+            if sub == "mdhd":
+                timescale, duration = _parse_mvhd_mdhd(
+                    f, sub_body, sub_end)
+                track["timescale"] = timescale
+                track["duration_ticks"] = duration
+            elif sub == "hdlr":
+                data = _read_at(f, sub_body, min(sub_end - sub_body, 12))
+                if len(data) >= 12:
+                    track["handler"] = data[8:12].decode("latin-1")
+            elif sub == "minf":
+                for inner, inner_body, inner_end in _iter_boxes(
+                        f, sub_body, sub_end):
+                    if inner != "stbl":
+                        continue
+                    for leaf, leaf_body, leaf_end in _iter_boxes(
+                            f, inner_body, inner_end):
+                        if leaf == "stsd":
+                            track.update(_parse_stsd(
+                                f, leaf_body, leaf_end))
+                        elif leaf == "stts":
+                            samples, ticks = _parse_stts(
+                                f, leaf_body, leaf_end)
+                            track["samples"] = samples
+                            track["stts_ticks"] = ticks
+                        elif leaf == "stsz":
+                            track["total_bytes"] = _parse_stsz(
+                                f, leaf_body, leaf_end)
+    return track
+
+
+def parse_mp4_info(path):
+    """MP4ファイルの基本情報を辞書で返す。取れない項目は入れない。
+
+    映像・音声はそれぞれ最初のトラックを見る。ビットレートは
+    サンプル合計バイト数とトラックの長さから、総ビットレートは
+    ファイルサイズと長さから計算する。
+    """
+    info = {}
+    try:
+        info["file_size"] = os.path.getsize(path)
+    except OSError:
+        return info
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return info
+    with f:
+        file_end = info["file_size"]
+        tracks = []
+        for kind, body, box_end in _iter_boxes(f, 0, file_end):
+            if kind == "ftyp":
+                data = _read_at(f, body, min(box_end - body, 8))
+                if len(data) >= 4:
+                    brand = data[0:4].decode("latin-1").strip()
+                    if brand:
+                        info["file_format"] = "MP4 (%s)" % brand
+            elif kind == "moov":
+                for sub, sub_body, sub_end in _iter_boxes(
+                        f, body, box_end):
+                    if sub == "mvhd":
+                        timescale, duration = _parse_mvhd_mdhd(
+                            f, sub_body, sub_end)
+                        if timescale and duration:
+                            info["duration_ms"] = int(
+                                duration * 1000 / timescale)
+                    elif sub == "trak":
+                        tracks.append(_parse_trak(f, sub_body, sub_end))
+    for track in tracks:
+        timescale = track.get("timescale")
+        ticks = track.get("duration_ticks") or track.get("stts_ticks")
+        seconds = (ticks / timescale) if timescale and ticks else None
+        bitrate = None
+        if seconds and track.get("total_bytes"):
+            bitrate = track["total_bytes"] * 8 / seconds
+        name = (track.get("codec_name_override")
+                or codec_name(track.get("codec_fourcc")))
+        if track.get("handler") == "vide" and "video_codec" not in info:
+            if name:
+                info["video_codec"] = name
+            if track.get("width") and track.get("height"):
+                info["width"] = track["width"]
+                info["height"] = track["height"]
+            if bitrate:
+                info["video_bitrate"] = bitrate
+            if seconds and track.get("samples"):
+                info["fps"] = track["samples"] / seconds
+            if not info.get("duration_ms") and seconds:
+                info["duration_ms"] = int(seconds * 1000)
+        elif track.get("handler") == "soun" and "audio_codec" not in info:
+            if name:
+                info["audio_codec"] = name
+            if bitrate:
+                info["audio_bitrate"] = bitrate
+            if track.get("channels"):
+                info["channels"] = track["channels"]
+            if track.get("sample_rate"):
+                info["sample_rate"] = track["sample_rate"]
+    if info.get("duration_ms") and info.get("file_size"):
+        info["total_bitrate"] = (
+            info["file_size"] * 8 * 1000 / info["duration_ms"])
+    return info
+
+
+class VideoInfoPanel(QFrame):
+    """動画の基本情報 (項目名と値の2列)。情報の別窓の中身。"""
+
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet(
+            "QFrame { border: 1px solid #555555; background: #3a3a3a; }"
+            "QLabel { border: none; background: transparent;"
+            " color: #f0f0f0; }")
+        layout = QVBoxLayout(self)
+        title = QLabel("動画情報")
+        font = title.font()
+        font.setBold(True)
+        title.setFont(font)
+        layout.addWidget(title)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        self.value_labels = {}
+        for row, (key, label_text) in enumerate(VIDEO_INFO_ITEMS):
+            name_label = QLabel(label_text)
+            name_label.setStyleSheet("color: #cccccc;")
+            value_label = QLabel("-")
+            value_label.setWordWrap(True)
+            grid.addWidget(name_label, row, 0)
+            grid.addWidget(value_label, row, 1)
+            self.value_labels[key] = value_label
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
+        layout.addStretch()
+
+    def set_info(self, info):
+        """情報辞書を表示する。None なら全部「-」。"""
+        texts = video_info_texts(info)
+        for key, label in self.value_labels.items():
+            label.setText(texts[key])
+
+
+class VideoInfoDialog(mc.GeoDialog):
+    """動画情報の別窓 (表示＞情報。2026-12-16 TDF決定)。
+
+    常時表示はせず、選んだ時だけ出す。大きさと位置は覚える
+    (家族共通ルール)。
+    """
+
+    GEO_KEY = "video_info"
+
+    def __init__(self, parent, info):
+        super().__init__(parent)
+        self.setWindowTitle("情報")
+        self.resize(420, 480)
+        layout = QVBoxLayout(self)
+        self.panel = VideoInfoPanel()
+        self.panel.set_info(info)
+        layout.addWidget(self.panel, 1)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        close_btn = QPushButton("閉じる")
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def set_info(self, info):
+        self.panel.set_info(info)
+
+
+# ----------------------------------------------------------------------
+# 設定画面 (文字サイズ。RRM の設定 その他 と同じ形)
+# ----------------------------------------------------------------------
+
+class SettingsDialog(mc.GeoDialog):
+    GEO_KEY = "settings"
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("設定")
+        self.resize(420, 180)
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("文字サイズ"))
+        current = int(STORE.get("font_size") or DEFAULT_FONT_SIZE)
+        self.font_spin = mc.StepperEdit(10, 20, current)
+        row.addWidget(self.font_spin)
+        row.addWidget(QLabel("ポイント 最大20"))
+        row.addStretch()
+        layout.addLayout(row)
+        layout.addStretch()
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        ok_btn = QPushButton("OK")
+        ok_btn.clicked.connect(self.accept)
+        cancel_btn = QPushButton("キャンセル")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(ok_btn)
+        btn_row.addWidget(cancel_btn)
+        layout.addLayout(btn_row)
+
+    def accept(self):
+        size = self.font_spin.value()
+        mc.apply_font_size(size)
+        STORE.set("font_size", size)
+        super().accept()
+
+
+def loading_status_text(path):
+    """読み込み中表示の状況文字。"""
+    name = os.path.basename(path) if path else ""
+    return "読み込み中: " + name if name else "読み込み中"
+
+
+def media_status_action(status):
+    """メディア状態から読み込み表示の扱いを決める。
+
+    戻り値は "show" (表示) / "hide" (消す) / "error" (失敗) / None。
+    """
+    MediaStatus = QMediaPlayer.MediaStatus
+    if status in (MediaStatus.LoadingMedia, MediaStatus.StalledMedia):
+        return "show"
+    if status in (MediaStatus.LoadedMedia, MediaStatus.BufferedMedia):
+        return "hide"
+    if status == MediaStatus.InvalidMedia:
+        return "error"
+    if status == MediaStatus.EndOfMedia:
+        return "end"
+    return None
+
+
+class LoadingBar(QWidget):
+    """読み込み中バー (HTE の進行状況ダイアログと同じ見た目)。
+
+    形は HTE 実物照合 (2026-12-12): 「進行状況:」+ ブロック式
+    バー + 状況の文字 + キャンセル。動画の読み込みは進捗率が
+    取れないため、不定形バーにする (範囲 0〜0 でブロックが
+    流れ続ける)。別窓のダイアログではなくメイン画面の中に
+    置く (読み込みは非同期で、画面を塞がないため)。
+    """
+
+    def __init__(self, on_cancel):
+        super().__init__()
+        self._on_cancel = on_cancel
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel("進行状況:"))
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)  # 不定形 (進捗率が取れないため)
+        # ブロックが進むタイプのバー (HTE と同じ指定)
+        self.bar.setStyleSheet(
+            "QProgressBar { border: 1px solid #888; height: 22px; }"
+            "QProgressBar::chunk { background: #0078d7; width: 12px;"
+            " margin: 1px; }"
+        )
+        layout.addWidget(self.bar, 1)
+        self.status_label = QLabel("")
+        layout.addWidget(self.status_label)
+        cancel_btn = QPushButton("キャンセル")
+        cancel_btn.clicked.connect(self._cancel)
+        layout.addWidget(cancel_btn)
+        self.hide()
+
+    def show_immediately(self, text):
+        """操作の最初からバーを見せる (HTE と同じ出し方)。"""
+        self.status_label.setText(text)
+        self.show()
+
+    def _cancel(self):
+        self.status_label.setText("中止しています…")
+        self.hide()
+        self._on_cancel()
+
+    def finish(self):
+        """読み込み完了・失敗で消す。"""
+        self.hide()
+
+
+class DropVideoWidget(QVideoWidget):
+    """映像表示 (黒い再生画面)。
+
+    シングルクリックで一時停止↔再生、ダブルクリックで全画面
+    切替 (2026-12-16 TDF決定)。判別はメイン画面側で、シングル
+    クリックの確定を少し遅らせることで行う。
+    ドロップはここでは受け付けない (HVE v0.1.8 の教訓:
+    子部品に吸われて届かない)。受付はメイン画面側で行い、
+    位置が再生画面の範囲内の時だけ受理する。
+    """
+
+    def __init__(self, on_press, on_double_click):
+        super().__init__()
+        self._on_press = on_press
+        self._on_double_click = on_double_click
+        self.setAcceptDrops(False)
+        self.setMouseTracking(True)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_press()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_double_click()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+# ----------------------------------------------------------------------
+# メイン画面 (映像がウィンドウいっぱい、下に再生まわり)
+# ----------------------------------------------------------------------
+
+class MainWindow(mc.FamilyMainWindow):
+    def __init__(self):
+        # FamilyMainWindow が前回の大きさと位置を戻す
+        super().__init__()
+        self.setWindowTitle("%s v%s" % (APP_NAME, VERSION))
+        self.resize(1180, 760)
+        # ドロップはメイン画面で受け付け、位置が黒い再生画面の
+        # 範囲内の時だけ受理する (HVE と同じ形)
+        self.setAcceptDrops(True)
+        self.setMouseTracking(True)
+        self._input_path = ""
+        self._video_info = {}
+        self._seeking = False
+        self.loading_bar = None
+        self._loading = False
+        # 続き再生: 読み込み完了後にこの位置へ飛ぶ
+        self._pending_resume_ms = None
+        self._pending_autoplay = False
+        # 見終わり・停止で続き位置を消した直後は保存し直さない
+        self._resume_cleared = False
+        self._last_saved_position = -1
+        # A-Bリピート区間 (ミリ秒)。未設定は None
+        self._ab_a = None
+        self._ab_b = None
+        self._last_position = 0
+        # 全画面とコントロールの出し入れ
+        self._fullscreen = False
+        self._info_dialog = None
+        # シングル/ダブルクリック判別: シングルの確定を遅らせる
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.setInterval(250)
+        self._click_timer.timeout.connect(self.toggle_play)
+        self._last_press_ms = 0
+        # 全画面でマウスが止まって3秒でコントロールを消す
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(3000)
+        self._hide_timer.timeout.connect(self._hide_controls)
+
+        # メニューバー: ファイル / 表示 / 設定。
+        # ファイルには「動画ファイルを開く」を終了の前に足し、
+        # 表示には「情報」を置く (2026-12-16 TDF決定)
+        self.add_standard_menus("設定を開く", self.show_settings,
+                                self.show_about)
+        file_menu = self.menuBar().actions()[0].menu()
+        open_action = file_menu.addAction("動画ファイルを開く")
+        open_action.triggered.connect(self.open_input_dialog)
+        quit_action = file_menu.actions()[0]
+        file_menu.removeAction(quit_action)
+        file_menu.addAction(quit_action)
+        view_menu = QMenu("表示", self)
+        info_action = view_menu.addAction("情報")
+        info_action.triggered.connect(self.show_video_info)
+        settings_action = self.menuBar().actions()[1]
+        self.menuBar().insertMenu(settings_action, view_menu)
+
+        # 再生まわり (QtMultimedia)
+        self.player = QMediaPlayer(self)
+        # ピッチ補正 (速度を変えても音程を保つ)。ffmpeg
+        # バックエンドで使える (main() で明示指定)
+        if hasattr(self.player, "setPitchCompensation"):
+            self.player.setPitchCompensation(True)
+        self.playback_rate = DEFAULT_PLAYBACK_RATE
+        self.audio = QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        volume = DEFAULT_VOLUME
+        self.audio.setVolume(volume / 100.0)
+
+        central = QWidget()
+        central.setMouseTracking(True)
+        self.setCentralWidget(central)
+        self._central = central
+        root = QVBoxLayout(central)
+        self._root_layout = root
+
+        # 案内文言を消した場所は詰め切らず、少し余白を残す
+        # (HVE と同じ形)
+        self.top_spacer = QWidget()
+        self.top_spacer.setFixedHeight(10)
+        root.addWidget(self.top_spacer)
+        self.file_label = QLabel("")
+        root.addWidget(self.file_label)
+        self.loading_bar = LoadingBar(self._cancel_loading)
+        root.addWidget(self.loading_bar)
+
+        self.video = DropVideoWidget(self._video_pressed,
+                                     self._video_double_clicked)
+        self.video.setStyleSheet("background: #000000;")
+        self.video.setMinimumSize(320, 180)
+        self.player.setVideoOutput(self.video)
+        # 再生画面とその子部品 (QWindowContainer等) 宛ての
+        # drag/drop とマウス移動も拾えるよう、イベントフィルタを
+        # 付ける。子部品は後から生えることがあるので ChildAdded
+        # でも付ける
+        self._watch_video_drops(self.video)
+        root.addWidget(self.video, 1)
+
+        # シークバーと再生まわりは1つの部品にまとめる。
+        # 全画面ではこれを映像の下に重ねて出し入れする
+        self.controls_panel = QWidget()
+        self.controls_panel.setMouseTracking(True)
+        panel_layout = QVBoxLayout(self.controls_panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self.seek_slider.setRange(0, 1000)
+        self.seek_slider.setEnabled(False)
+        self.seek_slider.sliderPressed.connect(self._seek_started)
+        self.seek_slider.sliderReleased.connect(self._seek_finished)
+        panel_layout.addWidget(self.seek_slider)
+
+        controls = QHBoxLayout()
+        # 並び: ◀5S・◀1S・◀1F・再生/一時停止・停止・速度・
+        # 1F▶・1S▶・5S▶・A・B・解除
+        # (停止とA・B・解除の位置は仮置き。画面を見て決める分)
+        self.back5_btn = QPushButton("◀ 5S")
+        self.back5_btn.clicked.connect(lambda: self.step_seconds(-5000))
+        self.back1_btn = QPushButton("◀ 1S")
+        self.back1_btn.clicked.connect(lambda: self.step_seconds(-1000))
+        self.frame_back_btn = QPushButton("◀ 1F")
+        self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
+        self.play_btn = QPushButton("再生")
+        self.play_btn.clicked.connect(self.toggle_play)
+        # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
+        self.stop_btn = QPushButton("停止")
+        self.stop_btn.clicked.connect(self.stop_playback)
+        # 再生ボタンの右に速度ボタン (HVE と同じ形)
+        self.rate_btn = QPushButton("1.0x ▼")
+        self.rate_btn.setToolTip("再生速度")
+        self.rate_menu = QMenu(self.rate_btn)
+        self.rate_actions = {}
+        for rate in PLAYBACK_RATES:
+            action = self.rate_menu.addAction(format_playback_rate(rate))
+            action.setCheckable(True)
+            action.setChecked(rate == DEFAULT_PLAYBACK_RATE)
+            action.triggered.connect(
+                lambda _checked=False, r=rate: self.set_playback_rate(r))
+            self.rate_actions[rate] = action
+        self.rate_btn.setMenu(self.rate_menu)
+        self.frame_fwd_btn = QPushButton("1F ▶")
+        self.frame_fwd_btn.clicked.connect(lambda: self.step_frame(1))
+        self.fwd1_btn = QPushButton("1S ▶")
+        self.fwd1_btn.clicked.connect(lambda: self.step_seconds(1000))
+        self.fwd5_btn = QPushButton("5S ▶")
+        self.fwd5_btn.clicked.connect(lambda: self.step_seconds(5000))
+        # A-Bリピート (2026-12-16 TDF決定)
+        self.ab_a_btn = QPushButton("A")
+        self.ab_a_btn.setToolTip("今の位置をリピートの始点にする")
+        self.ab_a_btn.clicked.connect(lambda: self.set_ab_point("A"))
+        self.ab_b_btn = QPushButton("B")
+        self.ab_b_btn.setToolTip("今の位置をリピートの終点にする")
+        self.ab_b_btn.clicked.connect(lambda: self.set_ab_point("B"))
+        self.ab_clear_btn = QPushButton("解除")
+        self.ab_clear_btn.setToolTip("リピート区間を解除する")
+        self.ab_clear_btn.clicked.connect(self.clear_ab)
+        self.transport_btns = [
+            self.back5_btn, self.back1_btn, self.frame_back_btn,
+            self.play_btn, self.stop_btn, self.rate_btn,
+            self.frame_fwd_btn, self.fwd1_btn, self.fwd5_btn,
+            self.ab_a_btn, self.ab_b_btn, self.ab_clear_btn,
+        ]
+        widths = {id(self.play_btn): 80, id(self.rate_btn): 64,
+                  id(self.stop_btn): 56, id(self.ab_a_btn): 40,
+                  id(self.ab_b_btn): 40, id(self.ab_clear_btn): 56}
+        for btn in self.transport_btns:
+            btn.setEnabled(False)
+            # ボタンは小さめに、特に幅を詰める (HVE と同じ形)。
+            # 再生/一時停止だけ文字数分を確保する
+            btn.setFixedWidth(widths.get(id(btn), 56))
+            controls.addWidget(btn)
+        self.time_label = QLabel("0:00.000 / 0:00")
+        controls.addWidget(self.time_label)
+        # A・Bの時刻は時刻表示の近くに出す (2026-12-16)
+        self.ab_label = QLabel("")
+        controls.addWidget(self.ab_label)
+        controls.addStretch()
+        controls.addWidget(QLabel("音量"))
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(max(0, min(100, volume)))
+        self.volume_slider.setFixedWidth(100)
+        self.volume_slider.valueChanged.connect(self._volume_changed)
+        controls.addWidget(self.volume_slider)
+        panel_layout.addLayout(controls)
+        root.addWidget(self.controls_panel)
+
+        self.status_label = QLabel("")
+        root.addWidget(self.status_label)
+
+        # 下のボタン行: 左端に設定のみ (家族共通の形)
+        btn_row = QHBoxLayout()
+        settings_btn = QPushButton("設定")
+        settings_btn.clicked.connect(self.show_settings)
+        btn_row.addWidget(settings_btn)
+        btn_row.addStretch()
+        root.addLayout(btn_row)
+        self._btn_row = btn_row
+
+        self.player.positionChanged.connect(self._position_changed)
+        self.player.durationChanged.connect(self._duration_changed)
+        self.player.playbackStateChanged.connect(self._state_changed)
+        self.player.mediaStatusChanged.connect(self._media_status_changed)
+        self.player.errorOccurred.connect(self._player_error)
+
+    # --- ドラッグ&ドロップ (再生画面の範囲内だけ受理) ---
+
+    def _watch_video_drops(self, widget):
+        widget.installEventFilter(self)
+        for child in widget.findChildren(QWidget):
+            child.installEventFilter(self)
+
+    def _video_rect_in_window(self):
+        """再生画面の矩形をメイン画面座標で返す。"""
+        return QRect(self.video.mapTo(self, QPoint(0, 0)),
+                     self.video.size())
+
+    def _drop_inside_video(self, pos_in_window):
+        return self._video_rect_in_window().contains(pos_in_window)
+
+    def _handle_drag(self, event, pos_in_window):
+        """dragEnter/dragMove 共通。受理したら True。"""
+        if (event.mimeData().hasUrls()
+                and self._drop_inside_video(pos_in_window)):
+            event.acceptProposedAction()
+            return True
+        event.ignore()
+        return False
+
+    def _handle_drop(self, event, pos_in_window):
+        """drop 共通。受理して開いたら True。"""
+        urls = event.mimeData().urls()
+        if urls and self._drop_inside_video(pos_in_window):
+            event.acceptProposedAction()
+            self.set_input(urls[0].toLocalFile())
+            return True
+        event.ignore()
+        return False
+
+    def dragEnterEvent(self, event):
+        self._handle_drag(event, event.position().toPoint())
+
+    def dragMoveEvent(self, event):
+        self._handle_drag(event, event.position().toPoint())
+
+    def dropEvent(self, event):
+        self._handle_drop(event, event.position().toPoint())
+
+    def eventFilter(self, watched, event):
+        # 再生画面・子部品宛ての drag/drop は、位置をメイン画面
+        # 座標へ直して同じ判定にかける。子部品に吸われて
+        # メイン画面まで届かない経路への備え
+        if event.type() == QEvent.Type.ChildAdded:
+            child = event.child()
+            if isinstance(child, QWidget):
+                self._watch_video_drops(child)
+        elif event.type() == QEvent.Type.MouseMove:
+            # 全画面ではマウスを動かしたらコントロールを出す
+            if self._fullscreen:
+                self._show_controls()
+        elif event.type() in (QEvent.Type.DragEnter,
+                              QEvent.Type.DragMove,
+                              QEvent.Type.Drop):
+            pos = watched.mapTo(self, event.position().toPoint())
+            if event.type() == QEvent.Type.Drop:
+                self._handle_drop(event, pos)
+            else:
+                self._handle_drag(event, pos)
+            return True
+        return super().eventFilter(watched, event)
+
+    # --- 画面の動き ---
+
+    def show_settings(self):
+        SettingsDialog(self).exec()
+
+    def show_about(self):
+        mc.show_about(
+            self, APP_NAME, VERSION, BUILD_DATE,
+            "動画プレイヤーです。指定区間のリピートと、"
+            "前の位置からの続き再生ができます。",
+            ICON_PNG_PATH)
+
+    def show_video_info(self):
+        # 表示＞情報: 動画情報の別窓 (常時表示はしない)
+        if self._info_dialog is None:
+            self._info_dialog = VideoInfoDialog(self, self._video_info)
+        else:
+            self._info_dialog.set_info(self._video_info)
+        self._info_dialog.show()
+        self._info_dialog.raise_()
+        self._info_dialog.activateWindow()
+
+    def refresh(self):
+        # F5: 開いているファイルを読み直す (家族共用ルール)。
+        # 同じ動画なので、位置とA-B区間はそのまま引き継ぐ
+        if self._input_path:
+            position = self.player.position()
+            self.set_input(self._input_path, keep_ab=True,
+                           resume_ms=position)
+
+    def open_input_dialog(self):
+        start = STORE.get("last_input_dir") or ""
+        patterns = " ".join("*" + ext for ext in SUPPORTED_EXTS)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "動画ファイルを開く", start,
+            "動画ファイル (%s);;全てのファイル (*.*)" % patterns)
+        if path:
+            self.set_input(path)
+
+    def set_input(self, path, keep_ab=False, resume_ms=None):
+        problem = video_error(path)
+        if problem:
+            QMessageBox.warning(self, APP_NAME, problem)
+            self.status_label.setText("開けませんでした。")
+            return
+        # 前の動画の続き位置を覚えてから切り替える
+        if self._input_path and os.path.abspath(path) != \
+                os.path.abspath(self._input_path):
+            self._save_resume()
+        self._input_path = path
+        STORE.set("last_input_dir", os.path.dirname(path))
+        self.file_label.setText(os.path.basename(path))
+        # 別の動画を開いたらA-B区間は解除する (2026-12-16)
+        if not keep_ab:
+            self._ab_a = None
+            self._ab_b = None
+            self._update_ab_label()
+        # 動画情報: 箱を読める形式は箱から、それ以外は
+        # ファイルサイズと形式名だけ先に入れ、残りは再生側
+        # メタデータで補う。取れない項目は「-」
+        ext = os.path.splitext(path)[1].lower()
+        if ext in BOX_FORMAT_EXTS:
+            self._video_info = parse_mp4_info(path)
+            if not self._video_info.get("file_format"):
+                self._video_info["file_format"] = ext[1:].upper()
+        else:
+            self._video_info = {"file_format": ext[1:].upper()}
+            try:
+                self._video_info["file_size"] = os.path.getsize(path)
+            except OSError:
+                pass
+        if self._info_dialog is not None:
+            self._info_dialog.set_info(self._video_info)
+        # 続き再生の位置 (読み込み完了後に飛ぶ)
+        if resume_ms is None:
+            resume_ms = resume_lookup(
+                STORE.get("resume_positions"), path)
+        self._pending_resume_ms = resume_ms
+        self._resume_cleared = False
+        self._last_position = 0
+        self._last_saved_position = -1
+        # ドロップ直後から読み込み中が分かるよう、先にバーを出す
+        self._show_loading(path)
+        self.player.setSource(QUrl.fromLocalFile(path))
+        self._pending_autoplay = True
+        # プレイヤーなので開いたら即再生する (2026-12-16)。
+        # HVE は編集ソフトなので一時停止で開く、という使い分け
+        self.player.play()
+        for btn in self.transport_btns:
+            btn.setEnabled(True)
+        self.seek_slider.setEnabled(True)
+        self.status_label.setText(loading_status_text(path))
+
+    # --- 続き再生 ---
+
+    def _save_resume(self):
+        """今の位置を続き位置として覚える (見終わり・停止の直後は除く)。"""
+        if not self._input_path or self._resume_cleared:
+            return
+        position = self.player.position()
+        if position <= 0:
+            return
+        STORE.set("resume_positions", resume_update(
+            STORE.get("resume_positions"), self._input_path, position))
+        self._last_saved_position = position
+
+    def _clear_resume(self):
+        """続き位置を消す (最後まで再生・停止の時)。"""
+        if self._input_path:
+            STORE.set("resume_positions", resume_remove(
+                STORE.get("resume_positions"), self._input_path))
+        self._resume_cleared = True
+        self._pending_resume_ms = None
+
+    def _show_loading(self, path):
+        self._loading = True
+        self.loading_bar.show_immediately(loading_status_text(path))
+
+    def _hide_loading(self):
+        self._loading = False
+        self.loading_bar.finish()
+
+    def _cancel_loading(self):
+        # キャンセル: 読み込みを止める。F5で読み直せるよう
+        # ファイル名は残し、再生まわりは止めた状態にする
+        self._loading = False
+        self.player.stop()
+        self.player.setSource(QUrl())
+        for btn in self.transport_btns:
+            btn.setEnabled(False)
+        self.seek_slider.setEnabled(False)
+        self.status_label.setText("読み込みを中止しました。")
+
+    def _media_status_changed(self, status):
+        action = media_status_action(status)
+        if action == "show":
+            if not self._loading:
+                self._show_loading(self._input_path)
+        elif action == "hide":
+            if self._loading:
+                self._hide_loading()
+                self._fill_info_from_metadata()
+                # 続き再生: 覚えた位置へ飛ぶ。動画の長さ以上なら
+                # 頭から (見終わった扱い)
+                if self._pending_autoplay:
+                    # 読み込み前に出した再生指示が効いていない
+                    # 場合に備え、読み込み完了でもう一度再生する
+                    self.player.play()
+                    self._pending_autoplay = False
+                if self._pending_resume_ms:
+                    duration = self.player.duration()
+                    if duration <= 0 or \
+                            self._pending_resume_ms < duration:
+                        self.player.setPosition(
+                            self._pending_resume_ms)
+                        self._last_position = self._pending_resume_ms
+                    self._pending_resume_ms = None
+                # パス付きの状態文言は出さない (HVE と同じ形)。
+                # ファイル名は上のファイル名ラベルで分かる
+                self.status_label.setText("")
+        elif action == "end":
+            # 本当に最後まで再生したら、次回は頭から (2026-12-16)
+            self._hide_loading()
+            self._clear_resume()
+            self.status_label.setText("終了しました。")
+        elif action == "error":
+            self._hide_loading()
+            self.status_label.setText("再生できませんでした。")
+
+    def _fill_info_from_metadata(self):
+        """箱で取れなかった項目を再生側メタデータで補う。
+
+        取れない項目は「-」のまま (推測で埋めない)。
+        """
+        info = dict(self._video_info)
+        if self.player.duration() > 0 and not info.get("duration_ms"):
+            info["duration_ms"] = self.player.duration()
+        meta = self.player.metaData()
+
+        def value(key):
+            try:
+                return meta.value(key)
+            except Exception:
+                return None
+
+        Key = QMediaMetaData.Key
+        resolution = value(Key.Resolution)
+        if resolution is not None and not info.get("width"):
+            try:
+                if resolution.width() > 0 and resolution.height() > 0:
+                    info["width"] = resolution.width()
+                    info["height"] = resolution.height()
+            except AttributeError:
+                pass
+        fps = self.current_fps()
+        if fps and not info.get("fps"):
+            info["fps"] = fps
+        for info_key, meta_key in (
+                ("video_codec", Key.VideoCodec),
+                ("audio_codec", Key.AudioCodec),
+                ("video_bitrate", Key.VideoBitRate),
+                ("audio_bitrate", Key.AudioBitRate)):
+            found = value(meta_key)
+            if found and not info.get(info_key):
+                info[info_key] = found
+        if info.get("duration_ms") and info.get("file_size") \
+                and not info.get("total_bitrate"):
+            info["total_bitrate"] = (
+                info["file_size"] * 8 * 1000 / info["duration_ms"])
+        self._video_info = info
+        if self._info_dialog is not None:
+            self._info_dialog.set_info(info)
+
+    def toggle_play(self):
+        # 再生ボタン・画面クリック・スペースキー共通。
+        # 未読込・中止後は動かさない
+        if not self._input_path or self.player.source().isEmpty():
+            return
+        if self.player.playbackState() == \
+                QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+            self._save_resume()
+        else:
+            # 見終わった状態から再生したら頭から
+            duration = self.player.duration()
+            if duration > 0 and self.player.position() >= duration:
+                self.player.setPosition(0)
+                self._last_position = 0
+                self._resume_cleared = False
+            self.player.play()
+
+    def stop_playback(self):
+        # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
+        if not self._input_path:
+            return
+        self.player.pause()
+        self.player.setPosition(0)
+        self._last_position = 0
+        self._clear_resume()
+        self._update_time_label(0, self.player.duration())
+        self.status_label.setText("停止しました。")
+
+    # --- A-Bリピート ---
+
+    def set_ab_point(self, which):
+        if not self._input_path:
+            return
+        self._ab_a, self._ab_b = ab_set(
+            self._ab_a, self._ab_b, self.player.position(), which)
+        self._update_ab_label()
+
+    def clear_ab(self):
+        self._ab_a = None
+        self._ab_b = None
+        self._update_ab_label()
+
+    def _update_ab_label(self):
+        if self._ab_a is None and self._ab_b is None:
+            self.ab_label.setText("")
+            return
+        a_text = (format_time_ms(self._ab_a)
+                  if self._ab_a is not None else "-")
+        b_text = (format_time_ms(self._ab_b)
+                  if self._ab_b is not None else "-")
+        self.ab_label.setText("A %s - B %s" % (a_text, b_text))
+
+    # --- 画面クリックと全画面 ---
+
+    def _video_pressed(self):
+        # シングルクリックの確定を250ミリ秒遅らせる。
+        # その間に2回目が来たらダブルクリックとして扱い、
+        # 再生/一時停止はしない
+        import time
+        now = int(time.monotonic() * 1000)
+        if now - self._last_press_ms < 300:
+            self._click_timer.stop()
+        else:
+            self._click_timer.start()
+        self._last_press_ms = now
+
+    def _video_double_clicked(self):
+        self._click_timer.stop()
+        self.toggle_fullscreen()
+
+    def toggle_fullscreen(self):
+        if self._fullscreen:
+            self._exit_fullscreen()
+        else:
+            self._enter_fullscreen()
+
+    def _enter_fullscreen(self):
+        self._fullscreen = True
+        self.menuBar().hide()
+        self.top_spacer.hide()
+        self.file_label.hide()
+        self.status_label.hide()
+        # コントロールをレイアウトから外して映像の下に重ねる
+        self._root_layout.removeWidget(self.controls_panel)
+        self.controls_panel.setParent(self._central)
+        self.controls_panel.setStyleSheet(
+            "background: rgba(30, 30, 30, 200);")
+        self.showFullScreen()
+        self._place_controls()
+        self._show_controls()
+
+    def _exit_fullscreen(self):
+        self._fullscreen = False
+        self._hide_timer.stop()
+        self.showNormal()
+        self.menuBar().show()
+        self.top_spacer.show()
+        self.file_label.show()
+        self.status_label.show()
+        # コントロールを元の場所 (映像の下) へ戻す
+        self.controls_panel.setStyleSheet("")
+        self.controls_panel.show()
+        index = self._root_layout.indexOf(self.status_label)
+        self._root_layout.insertWidget(index, self.controls_panel)
+
+    def _place_controls(self):
+        # 全画面のコントロールを画面の下端に置く
+        if not self._fullscreen:
+            return
+        width = self._central.width()
+        height = self.controls_panel.sizeHint().height()
+        self.controls_panel.setGeometry(
+            0, self._central.height() - height, width, height)
+        self.controls_panel.raise_()
+
+    def _show_controls(self):
+        if not self._fullscreen:
+            return
+        self._place_controls()
+        self.controls_panel.show()
+        self.controls_panel.raise_()
+        self._hide_timer.start()
+
+    def _hide_controls(self):
+        # マウスが止まって3秒で消す (2026-12-16)。
+        # コントロール上にマウスがある間は消さない
+        if self._fullscreen and \
+                not self.controls_panel.underMouse():
+            self.controls_panel.hide()
+        elif self._fullscreen:
+            self._hide_timer.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_controls()
+
+    def mouseMoveEvent(self, event):
+        if self._fullscreen:
+            self._show_controls()
+        super().mouseMoveEvent(event)
+
+    def current_fps(self):
+        """動画の fps (メタデータ)。取れなければ None。"""
+        try:
+            value = self.player.metaData().value(
+                QMediaMetaData.Key.VideoFrameRate)
+        except Exception:
+            return None
+        try:
+            fps = float(value)
+        except (TypeError, ValueError):
+            return None
+        return fps if 0 < fps <= 1000 else None
+
+    def step_frame(self, direction):
+        """1フレーム進む / 戻る。再生中なら一時停止してから動かす。"""
+        if not self._input_path:
+            return
+        if self.player.playbackState() == \
+                QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+        target = frame_step_target(
+            self.player.position(), self.player.duration(),
+            self.current_fps(), direction)
+        self._last_position = target
+        self.player.setPosition(target)
+        self._update_time_label(target, self.player.duration())
+
+    def step_seconds(self, delta_ms):
+        """1秒 / 5秒の前後移動。再生状態は維持する。"""
+        if not self._input_path:
+            return
+        target = seek_target(
+            self.player.position(), self.player.duration(), delta_ms)
+        self._last_position = target
+        self.player.setPosition(target)
+        self._update_time_label(target, self.player.duration())
+
+    def keyPressEvent(self, event):
+        # スペースで再生/一時停止、Alt+Enter / F11 で全画面切替、
+        # 全画面中の Esc は全画面を抜ける (通常画面の Esc は終了)。
+        # 左右矢印と , . で1F移動、Shift+左右で1秒、Ctrl+左右で5秒。
+        # スライダーにフォーカスがある時の左右矢印はスライダー操作を優先する
+        key = event.key()
+        if key == Qt.Key.Key_Escape and self._fullscreen:
+            self._exit_fullscreen()
+            event.accept()
+            return
+        if key == Qt.Key.Key_F11 or (
+                key in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and event.modifiers()
+                & Qt.KeyboardModifier.AltModifier):
+            self.toggle_fullscreen()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Space:
+            self.toggle_play()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Comma:
+            self.step_frame(-1)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Period:
+            self.step_frame(1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and \
+                not isinstance(self.focusWidget(), QSlider):
+            direction = -1 if key == Qt.Key.Key_Left else 1
+            mods = event.modifiers()
+            if mods & Qt.KeyboardModifier.ControlModifier:
+                self.step_seconds(direction * 5000)
+            elif mods & Qt.KeyboardModifier.ShiftModifier:
+                self.step_seconds(direction * 1000)
+            else:
+                self.step_frame(direction)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _state_changed(self, state):
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.play_btn.setText("一時停止")
+        else:
+            self.play_btn.setText("再生")
+
+    def _duration_changed(self, duration):
+        self._update_time_label(self.player.position(), duration)
+
+    def _position_changed(self, position):
+        duration = self.player.duration()
+        # A-Bリピート: 区間の中を再生して終点を跨いだら始点へ。
+        # 区間外へシークした場合は引き戻さない (2026-12-16)
+        playing = self.player.playbackState() == \
+            QMediaPlayer.PlaybackState.PlayingState
+        if ab_should_repeat(self._ab_a, self._ab_b,
+                            self._last_position, position, playing):
+            self._last_position = self._ab_a
+            self.player.setPosition(self._ab_a)
+            return
+        self._last_position = position
+        if not self._seeking and duration > 0:
+            self.seek_slider.setValue(
+                int(position * 1000 / duration))
+        self._update_time_label(position, duration)
+        # 続き位置は5秒進むごとに覚える (急な終了への備え)
+        if playing and position - self._last_saved_position >= 5000:
+            self._save_resume()
+
+    def _update_time_label(self, position, duration):
+        self.time_label.setText(
+            "%s / %s" % (format_time_ms(position), format_time(duration)))
+
+    def _seek_started(self):
+        self._seeking = True
+
+    def _seek_finished(self):
+        self._seeking = False
+        duration = self.player.duration()
+        if duration > 0:
+            target = int(self.seek_slider.value() * duration / 1000)
+            # シーク先を「前の位置」にして、区間外へ飛んだ時に
+            # 終点を跨いだ扱いにしない
+            self._last_position = target
+            self.player.setPosition(target)
+            self._save_resume()
+
+    def set_playback_rate(self, rate):
+        """再生速度を変える。起動中は保持、再起動で1.0に戻る。"""
+        if rate not in PLAYBACK_RATES:
+            return
+        self.playback_rate = rate
+        self.player.setPlaybackRate(rate)
+        self.rate_btn.setText(format_playback_rate(rate) + " ▼")
+        for r, action in self.rate_actions.items():
+            action.setChecked(r == rate)
+
+    def _volume_changed(self, value):
+        # 保存しない。次回起動も50%から始める
+        self.audio.setVolume(value / 100.0)
+
+    def _player_error(self, error, message):
+        if error == QMediaPlayer.Error.NoError:
+            return
+        self._hide_loading()
+        text = "再生できませんでした。"
+        if message:
+            text += "\n" + message
+        if self._input_path:
+            text += "\n" + self._input_path
+        self.status_label.setText("再生できませんでした。")
+        QMessageBox.warning(self, APP_NAME, text)
+
+    def closeEvent(self, event):
+        # 続き位置を覚えてから閉じる (見終わり・停止の直後は除く)
+        self._save_resume()
+        if self._fullscreen:
+            self._exit_fullscreen()
+        self.player.stop()
+        super().closeEvent(event)
+
+
+def add_multimedia_plugin_path(app):
+    """マルチメディアのプラグイン置き場 (同梱分) を足す。
+
+    addLibraryPath は「plugins フォルダそのもの」を指す形でないと
+    multimedia プラグインが見つからず、再生が始まらない
+    (2026-12-12 実機で確認: No QtMultimedia backends found)。
+    """
+    local_plugins = os.path.join(
+        BASE_DIR, "python", "Lib", "site-packages", "PySide6",
+        "plugins")
+    if os.path.isdir(local_plugins):
+        app.addLibraryPath(local_plugins)
+        return local_plugins
+    return None
+
+
+def main():
+    # タスクバーで兄弟アプリとまとめられないよう名乗る
+    # (QApplication を作る前。家族共通部品)
+    # AL (AppLauncher) から開いても別タスクとして開くための名乗り
+    # (2026-12-16、ルール。QApplication を作る前)
+    mc.set_app_user_model_id("TDF.T_VideoPlayer")
+    # ピッチ補正が使える ffmpeg バックエンドを明示する
+    # (windowsmediaplugin も同梱のため。2026-12-15)
+    os.environ["QT_MEDIA_BACKEND"] = "ffmpeg"
+    app = QApplication(sys.argv)
+    add_multimedia_plugin_path(app)
+    mc.apply_base_palette(app)
+    app.setStyleSheet(app.styleSheet() + SCROLLBAR_STYLE)
+    # 2重起動の禁止 (家族共通の決まり)
+    lock = mc.acquire_single_instance("T_VideoPlayer.lock")
+    if lock is None:
+        mc.notify_already_running(APP_NAME)
+        return
+    app._lock = lock  # ロックをアプリと一緒に生かしておく
+    # 全体の文字の大きさ (覚えた大きさ、無ければ既定の14ポイント)
+    size = int(STORE.get("font_size") or DEFAULT_FONT_SIZE)
+    font = app.font()
+    font.setPointSize(size)
+    app.setFont(font)
+    app.setWindowIcon(mc.load_app_icon(ICON_PNG_PATH))
+    window = MainWindow()
+    window.show()
+    # 保存済みの文字サイズを、起動直後の表示にも効かせる
+    # (app.setFont だけでは Windows で効かない前例があるため)
+    mc.apply_font_size(size)
+    # コマンドラインで動画ファイルを渡されたら、それを開く
+    # (ファイルの関連付けで開かれた場合もここに来る)
+    if len(sys.argv) > 1:
+        window.set_input(sys.argv[1])
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

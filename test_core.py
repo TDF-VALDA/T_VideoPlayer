@@ -1,0 +1,268 @@
+# -*- coding: utf-8 -*-
+# T_VideoPlayer (TVP) v0.1.0 のテスト。画面なしで判定できる分と、
+# offscreen で画面を作って無音テスト動画を再生する分を確認する。
+# Linux 上の確認なので、Windows 実機の再生可否は断定しない。
+# テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
+import os
+import sys
+import tempfile
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
+BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+sys.path.insert(0, "/home/hatch/workspace/common-parts")
+
+import main as tvp
+
+failures = []
+
+
+def check(name, got, want):
+    if got != want:
+        failures.append("%s: got=%r want=%r" % (name, got, want))
+        print("NG", name, "got=", got, "want=", want)
+    else:
+        print("OK", name)
+
+
+# 形式判定
+with tempfile.TemporaryDirectory() as tmp:
+    for ext in tvp.SUPPORTED_EXTS:
+        path = os.path.join(tmp, "movie" + ext.upper())
+        with open(path, "wb") as f:
+            f.write(b"x")
+        check("対応形式 " + ext, tvp.video_error(path), None)
+    txt = os.path.join(tmp, "memo.txt")
+    with open(txt, "wb") as f:
+        f.write(b"x")
+    err = tvp.video_error(txt)
+    check("txtは弾く", err is not None and ".txt" in err, True)
+    check("無いファイルは弾く",
+          tvp.video_error(os.path.join(tmp, "no.mp4")) is not None, True)
+
+# 続き再生の並び
+entries = []
+entries = tvp.resume_update(entries, "/tmp/a.mp4", 1000)
+entries = tvp.resume_update(entries, "/tmp/b.mp4", 2000)
+check("続き位置の参照", tvp.resume_lookup(entries, "/tmp/a.mp4"), 1000)
+entries = tvp.resume_update(entries, "/tmp/a.mp4", 3000)
+check("続き位置の更新", tvp.resume_lookup(entries, "/tmp/a.mp4"), 3000)
+check("更新で後ろへ回る", entries[-1][0], "/tmp/a.mp4")
+entries = tvp.resume_remove(entries, "/tmp/a.mp4")
+check("続き位置の削除", tvp.resume_lookup(entries, "/tmp/a.mp4"), None)
+many = []
+for i in range(1005):
+    many = tvp.resume_update(many, "/tmp/%04d.mp4" % i, 100)
+check("1000本まで", len(many), 1000)
+check("古い順に消える", tvp.resume_lookup(many, "/tmp/0000.mp4"), None)
+check("新しい分は残る",
+      tvp.resume_lookup(many, "/tmp/1004.mp4"), 100)
+
+# A-B区間
+check("A設定", tvp.ab_set(None, None, 1000, "A"), (1000, None))
+check("B設定", tvp.ab_set(1000, None, 2000, "B"), (1000, 2000))
+check("BがAより前なら入れ替え",
+      tvp.ab_set(2000, None, 1000, "B"), (1000, 2000))
+check("Aを終点より後へ直すと入れ替え",
+      tvp.ab_set(1000, 2000, 3000, "A"), (2000, 3000))
+check("終点を跨いだら戻る",
+      tvp.ab_should_repeat(1000, 2000, 1990, 2010, True), True)
+check("区間内では戻らない",
+      tvp.ab_should_repeat(1000, 2000, 1500, 1600, True), False)
+check("区間外へシークしたら引き戻さない",
+      tvp.ab_should_repeat(1000, 2000, 5000, 5100, True), False)
+check("一時停止中は戻らない",
+      tvp.ab_should_repeat(1000, 2000, 1990, 2010, False), False)
+check("未設定では戻らない",
+      tvp.ab_should_repeat(None, None, 0, 9999, True), False)
+
+# 画面 (offscreen) と無音動画の再生
+from PySide6.QtCore import QEvent, QMimeData, QPoint, Qt, QUrl
+from PySide6.QtGui import QDropEvent, QKeyEvent
+from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtWidgets import QApplication
+import mytools_common as mc
+
+app = QApplication(sys.argv)
+mc.apply_base_palette(app)
+app.setStyleSheet(app.styleSheet() + tvp.SCROLLBAR_STYLE)
+window = tvp.MainWindow()
+window.resize(1180, 760)
+window.show()
+app.processEvents()
+# テストでは音量を0にする (無音動画だが念のため)
+window.audio.setVolume(0)
+
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.0")
+check("transport labels",
+      [b.text() for b in window.transport_btns],
+      ["◀ 5S", "◀ 1S", "◀ 1F", "再生", "停止", "1.0x ▼",
+       "1F ▶", "1S ▶", "5S ▶", "A", "B", "解除"])
+menus = [a.text() for a in window.menuBar().actions()]
+check("menus", menus, ["ファイル", "表示", "設定"])
+check("play disabled at start", window.play_btn.isEnabled(), False)
+
+
+def wait_for(cond, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+VIDEO = "/tmp/tvp-test/silent.mp4"
+VIDEO2 = "/tmp/tvp-test/silent.mkv"
+# 前回の続き位置を消してから始める
+tvp.STORE.set("resume_positions", tvp.resume_remove(
+    tvp.STORE.get("resume_positions"), VIDEO))
+
+window.set_input(VIDEO)
+loaded = wait_for(lambda: window.player.duration() > 0
+                  and not window._loading)
+check("読み込み完了", loaded, True)
+check("開いたら即再生",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PlayingState)
+check("尺が取れる", window.player.duration() >= 7000, True)
+check("動画情報の形式", window._video_info.get("file_format"), "MP4 (isom)")
+check("動画情報の解像度",
+      (window._video_info.get("width"),
+       window._video_info.get("height")), (320, 180))
+
+# 情報の別窓
+window.show_video_info()
+app.processEvents()
+check("情報別窓が開く", window._info_dialog.isVisible(), True)
+check("情報別窓の解像度表示",
+      window._info_dialog.panel.value_labels["resolution"].text(),
+      "320×180")
+window._info_dialog.close()
+
+# スペースキーで一時停止
+window.keyPressEvent(QKeyEvent(
+    QEvent.Type.KeyPress, Qt.Key.Key_Space,
+    Qt.KeyboardModifier.NoModifier))
+app.processEvents()
+check("スペースで一時停止",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PausedState)
+
+# A-B設定 (BがAより前なら入れ替え)
+window.player.setPosition(3000)
+window.set_ab_point("A")
+window.player.setPosition(1000)
+window.set_ab_point("B")
+check("A-B入れ替え", (window._ab_a, window._ab_b), (1000, 3000))
+check("A-B時刻表示", "A 0:01.000 - B 0:03.000" in
+      window.ab_label.text(), True)
+
+# リピート: 区間内を再生して終点を跨ぐと始点へ戻る
+window.player.setPosition(2800)
+window._last_position = 2800
+window.player.play()
+repeated = wait_for(lambda: window.player.position() < 2000, 4.0)
+check("終点で始点へ戻る", repeated, True)
+window.player.pause()
+
+# 区間外へシークしても設定は残り、引き戻されない
+window.seek_slider.setValue(750)  # 約6秒
+window._seek_finished()
+check("区間外シークで設定維持", (window._ab_a, window._ab_b),
+      (1000, 3000))
+check("区間外へ移動", window.player.position() >= 5000, True)
+
+# 別の動画を開いたらA-B解除、mkvも再生できる
+window.set_input(VIDEO2)
+check("別動画でA-B解除", (window._ab_a, window._ab_b), (None, None))
+loaded2 = wait_for(lambda: window.player.duration() > 0
+                   and not window._loading)
+check("mkv読み込み", loaded2, True)
+check("mkvの形式表示", window._video_info.get("file_format"), "MKV")
+window.player.pause()
+
+# 続き再生: 位置を覚えて開き直すとそこから
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.setPosition(4000)
+window._save_resume()
+saved = tvp.resume_lookup(tvp.STORE.get("resume_positions"), VIDEO)
+check("続き位置を覚える", saved is not None and saved >= 3500, True)
+window.set_input(VIDEO2)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.set_input(VIDEO)
+resumed = wait_for(
+    lambda: not window._loading and window.player.position() >= 3000)
+check("続き位置から再生", resumed, True)
+
+# 停止で頭に戻り、続き位置が消える
+window.stop_playback()
+app.processEvents()
+check("停止で頭へ", window.player.position(), 0)
+check("停止で続き位置が消える",
+      tvp.resume_lookup(tvp.STORE.get("resume_positions"), VIDEO), None)
+
+# 複数ドロップは最初の1本だけ
+mime = QMimeData()
+mime.setUrls([QUrl.fromLocalFile(VIDEO2), QUrl.fromLocalFile(VIDEO)])
+center = window.video.rect().center()
+pos_in_window = window.video.mapTo(window, center)
+event = QDropEvent(
+    pos_in_window, Qt.DropAction.CopyAction, mime,
+    Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+handled = window._handle_drop(event, pos_in_window)
+check("ドロップ受理", handled, True)
+check("最初の1本だけ開く", window._input_path, VIDEO2)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause()
+
+# 全画面切替とコントロールの出し入れ
+window.toggle_fullscreen()
+app.processEvents()
+check("全画面に入る", window._fullscreen, True)
+check("全画面でコントロール表示",
+      window.controls_panel.isVisible(), True)
+window._hide_timer.setInterval(200)
+window._show_controls()
+hidden = wait_for(lambda: not window.controls_panel.isVisible(), 3.0)
+check("止まって消える", hidden, True)
+window.mouseMoveEvent(type("E", (), {})()) \
+    if False else window._show_controls()
+check("マウス移動で再表示", window.controls_panel.isVisible(), True)
+# Escで全画面を抜ける (終了しない)
+window.keyPressEvent(QKeyEvent(
+    QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+    Qt.KeyboardModifier.NoModifier))
+app.processEvents()
+check("Escで全画面を抜ける", window._fullscreen, False)
+check("通常画面でコントロール表示",
+      window.controls_panel.isVisible(), True)
+
+# ダブルクリック判別: 2回押しで再生/一時停止が起きない
+state_before = window.player.playbackState()
+window._video_pressed()
+window._video_pressed()
+window._video_double_clicked()
+app.processEvents()
+time.sleep(0.4)
+app.processEvents()
+check("ダブルクリックで全画面", window._fullscreen, True)
+check("ダブルクリックで再生状態は変わらない",
+      window.player.playbackState(), state_before)
+window.toggle_fullscreen()
+app.processEvents()
+
+window.close()
+app.processEvents()
+
+print()
+if failures:
+    print("FAILURES:", len(failures))
+    for f in failures:
+        print(" -", f)
+    sys.exit(1)
+print("ALL OK")

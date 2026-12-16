@@ -1,0 +1,9 @@
+package/
+settings.json
+*.exe
+*.o
+*.pdb
+*.zip
+__pycache__/
+.venv-linux/
+build-cache/
