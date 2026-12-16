@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.0
+# T_VideoPlayer (TVP) v0.1.1
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -65,20 +65,26 @@ def _enable_bundled_multimedia():
 _enable_bundled_multimedia()
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit,
     QLabel,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSlider,
+    QSpinBox,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -86,7 +92,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 BUILD_DATE = "2026-12-16"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -985,6 +991,10 @@ class MainWindow(mc.FamilyMainWindow):
         self._last_position = 0
         # 全画面とコントロールの出し入れ
         self._fullscreen = False
+        # 最後に見たマウス位置。全画面に入った瞬間や窓が動いた
+        # だけでは、マウスが動いていないのに MouseMove が来る
+        # ことがあるので、位置が変わった時だけ「動いた」とみなす
+        self._last_mouse_pos = None
         self._info_dialog = None
         # シングル/ダブルクリック判別: シングルの確定を遅らせる
         self._click_timer = QTimer(self)
@@ -1144,6 +1154,13 @@ class MainWindow(mc.FamilyMainWindow):
         controls.addWidget(self.volume_slider)
         panel_layout.addLayout(controls)
         root.addWidget(self.controls_panel)
+        # 全画面でコントロール上をマウスが動いた分も拾う
+        # (ボタン等の子部品に吸われると、動かしているのに
+        # 3秒で消えてしまう)
+        for widget in [self.controls_panel] + \
+                self.controls_panel.findChildren(QWidget):
+            widget.setMouseTracking(True)
+            widget.installEventFilter(self)
 
         self.status_label = QLabel("")
         root.addWidget(self.status_label)
@@ -1162,6 +1179,16 @@ class MainWindow(mc.FamilyMainWindow):
         self.player.playbackStateChanged.connect(self._state_changed)
         self.player.mediaStatusChanged.connect(self._media_status_changed)
         self.player.errorOccurred.connect(self._player_error)
+
+        # スペースはフォーカスがどこにあっても再生/一時停止に
+        # する (2026-12-16 TDF)。ボタンにフォーカスがあると
+        # スペースはボタンの押下に使われてしまい、メイン画面の
+        # keyPressEvent まで届かない (設定ボタンにフォーカスが
+        # あると設定画面が開いていた)。アプリ全体のイベント
+        # フィルタで先に拾う
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     # --- ドラッグ&ドロップ (再生画面の範囲内だけ受理) ---
 
@@ -1207,6 +1234,28 @@ class MainWindow(mc.FamilyMainWindow):
         self._handle_drop(event, event.position().toPoint())
 
     def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.KeyPress,
+                            QEvent.Type.KeyRelease) and \
+                event.key() == Qt.Key.Key_Space and \
+                not event.modifiers() & (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.AltModifier
+                    | Qt.KeyboardModifier.MetaModifier):
+            # 設定ダイアログ等の別窓・文字入力欄・開いている
+            # メニューでは通常の入力を邪魔しない
+            app = QApplication.instance()
+            focus = app.focusWidget() if app is not None else None
+            if app is not None and \
+                    app.activeModalWidget() is None and \
+                    app.activePopupWidget() is None and \
+                    self.isActiveWindow() and not isinstance(
+                        focus, (QLineEdit, QTextEdit, QPlainTextEdit,
+                                QSpinBox, QComboBox)):
+                if event.type() == QEvent.Type.KeyPress and \
+                        not event.isAutoRepeat():
+                    self.toggle_play()
+                # 離した時も止める (ボタンのクリックにしない)
+                return True
         # 再生画面・子部品宛ての drag/drop は、位置をメイン画面
         # 座標へ直して同じ判定にかける。子部品に吸われて
         # メイン画面まで届かない経路への備え
@@ -1216,8 +1265,7 @@ class MainWindow(mc.FamilyMainWindow):
                 self._watch_video_drops(child)
         elif event.type() == QEvent.Type.MouseMove:
             # 全画面ではマウスを動かしたらコントロールを出す
-            if self._fullscreen:
-                self._show_controls()
+            self._mouse_moved(event.globalPosition().toPoint())
         elif event.type() in (QEvent.Type.DragEnter,
                               QEvent.Type.DragMove,
                               QEvent.Type.Drop):
@@ -1532,7 +1580,13 @@ class MainWindow(mc.FamilyMainWindow):
             "background: rgba(30, 30, 30, 200);")
         self.showFullScreen()
         self._place_controls()
-        self._show_controls()
+        # 入った瞬間は映像だけにする (2026-12-16 TDF
+        # 「全部画面にして！(マウス動かすまで)」)。
+        # マウスを動かすまでコントロールは出さない。
+        # 入る前からマウスが動いていても同じ
+        self._hide_timer.stop()
+        self.controls_panel.hide()
+        self._last_mouse_pos = QCursor.pos()
 
     def _exit_fullscreen(self):
         self._fullscreen = False
@@ -1568,20 +1622,27 @@ class MainWindow(mc.FamilyMainWindow):
 
     def _hide_controls(self):
         # マウスが止まって3秒で消す (2026-12-16)。
-        # コントロール上にマウスがある間は消さない
-        if self._fullscreen and \
-                not self.controls_panel.underMouse():
+        # コントロール上にマウスが乗っていても、動いていな
+        # ければ消す (乗っている間ずっと出続けるのを防ぐ)
+        if self._fullscreen:
             self.controls_panel.hide()
-        elif self._fullscreen:
-            self._hide_timer.start()
+            self._last_mouse_pos = QCursor.pos()
+
+    def _mouse_moved(self, global_pos):
+        # 全画面でマウスが実際に動いた時だけコントロールを出す
+        if not self._fullscreen:
+            return
+        if global_pos == self._last_mouse_pos:
+            return
+        self._last_mouse_pos = global_pos
+        self._show_controls()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._place_controls()
 
     def mouseMoveEvent(self, event):
-        if self._fullscreen:
-            self._show_controls()
+        self._mouse_moved(event.globalPosition().toPoint())
         super().mouseMoveEvent(event)
 
     def current_fps(self):

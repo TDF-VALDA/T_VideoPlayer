@@ -58,7 +58,7 @@ PRE = "style='font-size:40pt; line-height:1.4'"
 
 html = f"""
 <p {H1}>T_VideoPlayer (TVP) 仕様書</p>
-<p {P}>v0.1.0 / 2026年12月16日</p>
+<p {P}>v0.1.1 / 2026年12月16日</p>
 
 <h2 {H2N}>1. 目的</h2>
 <p {P}>動画プレイヤー T_VideoPlayer の最初の形。

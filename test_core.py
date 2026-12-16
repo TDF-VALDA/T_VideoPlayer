@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.0 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.1 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -79,8 +79,8 @@ check("未設定では戻らない",
       tvp.ab_should_repeat(None, None, 0, 9999, True), False)
 
 # 画面 (offscreen) と無音動画の再生
-from PySide6.QtCore import QEvent, QMimeData, QPoint, Qt, QUrl
-from PySide6.QtGui import QDropEvent, QKeyEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QCursor, QDropEvent, QKeyEvent, QMouseEvent
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 import mytools_common as mc
@@ -95,7 +95,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.0")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.1")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "再生", "停止", "1.0x ▼",
@@ -143,14 +143,63 @@ check("情報別窓の解像度表示",
       "320×180")
 window._info_dialog.close()
 
-# スペースキーで一時停止
-window.keyPressEvent(QKeyEvent(
-    QEvent.Type.KeyPress, Qt.Key.Key_Space,
-    Qt.KeyboardModifier.NoModifier))
+# スペースキーで再生/一時停止。実フォーカス経路で確かめる:
+# フォーカスのある部品宛てに押下+解放を送る。
+# v0.1.0 のテストは window.keyPressEvent を直接呼んでいて、
+# ボタンにフォーカスがあるとスペースがボタンの押下に使われ
+# 設定画面が開く不具合を見逃した (2026-12-16 TDF指摘)
+from PySide6.QtWidgets import QPushButton as _QPushButton
+window.activateWindow()
 app.processEvents()
-check("スペースで一時停止",
+
+
+def press_space_real():
+    target = app.focusWidget() or window
+    for etype in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        app.sendEvent(target, QKeyEvent(
+            etype, Qt.Key.Key_Space,
+            Qt.KeyboardModifier.NoModifier))
+    app.processEvents()
+
+
+def settings_dialog_open():
+    return any(isinstance(w, tvp.SettingsDialog) and w.isVisible()
+               for w in app.topLevelWidgets())
+
+
+settings_btn = [b for b in window.findChildren(_QPushButton)
+                if b.text() == "設定"][0]
+# 設定ボタンにフォーカスがある状態 (実機で設定画面が開いた形)
+settings_btn.setFocus()
+app.processEvents()
+press_space_real()
+check("設定ボタンfocusでスペース一時停止",
       window.player.playbackState(),
       QMediaPlayer.PlaybackState.PausedState)
+check("スペースで設定画面が開かない", settings_dialog_open(), False)
+# 再生ボタンにフォーカス
+window.play_btn.setFocus()
+app.processEvents()
+press_space_real()
+check("再生ボタンfocusでスペース再生",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PlayingState)
+# シークバーにフォーカス
+window.seek_slider.setFocus()
+app.processEvents()
+press_space_real()
+check("シークバーfocusでスペース一時停止",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PausedState)
+# 音量スライダーにフォーカス
+window.volume_slider.setFocus()
+app.processEvents()
+press_space_real()
+check("音量focusでスペース再生",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PlayingState)
+window.player.pause()
+app.processEvents()
 
 # A-B設定 (BがAより前なら入れ替え)
 window.player.setPosition(3000)
@@ -221,18 +270,44 @@ wait_for(lambda: window.player.duration() > 0 and not window._loading)
 window.player.pause()
 
 # 全画面切替とコントロールの出し入れ
+# 実機相当の経路で確かめる: 入った瞬間は非表示、マウス移動
+# イベント (映像部品宛て) で表示、止まって3秒で非表示。
+# v0.1.0 のテストは「入ったら表示」を正としてしまい、
+# _show_controls() を直接呼んでいたため見逃した
 window.toggle_fullscreen()
 app.processEvents()
 check("全画面に入る", window._fullscreen, True)
-check("全画面でコントロール表示",
+check("入った瞬間はコントロール非表示",
+      window.controls_panel.isVisible(), False)
+
+
+def send_mouse_move(global_pos):
+    local = window.video.mapFromGlobal(global_pos)
+    event = QMouseEvent(
+        QEvent.Type.MouseMove, QPointF(local), QPointF(global_pos),
+        Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier)
+    app.sendEvent(window.video, event)
+    app.processEvents()
+
+
+# 位置の変わらない移動イベントでは出ない
+send_mouse_move(QCursor.pos())
+check("動いていない移動では出ない",
+      window.controls_panel.isVisible(), False)
+# 実際に動かすと出る
+send_mouse_move(QCursor.pos() + QPoint(40, 40))
+check("マウス移動で表示", window.controls_panel.isVisible(), True)
+# 止まって3秒で消える (実時間で確認)
+hidden = wait_for(lambda: not window.controls_panel.isVisible(), 5.0)
+check("止まって3秒で消える", hidden, True)
+# 消えた後、同じ位置の移動イベントでは出直さない
+send_mouse_move(QCursor.pos())
+check("消えた後は動くまで出ない",
+      window.controls_panel.isVisible(), False)
+send_mouse_move(QCursor.pos() + QPoint(80, 80))
+check("もう一度動かすと再表示",
       window.controls_panel.isVisible(), True)
-window._hide_timer.setInterval(200)
-window._show_controls()
-hidden = wait_for(lambda: not window.controls_panel.isVisible(), 3.0)
-check("止まって消える", hidden, True)
-window.mouseMoveEvent(type("E", (), {})()) \
-    if False else window._show_controls()
-check("マウス移動で再表示", window.controls_panel.isVisible(), True)
 # Escで全画面を抜ける (終了しない)
 window.keyPressEvent(QKeyEvent(
     QEvent.Type.KeyPress, Qt.Key.Key_Escape,
