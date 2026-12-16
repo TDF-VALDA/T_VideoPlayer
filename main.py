@@ -1216,9 +1216,9 @@ class MainWindow(mc.FamilyMainWindow):
         ]
         # 速度ボタンは「0.25x ▼」まで全部見える幅にする。
         # 64px では実機で「2.0x」の「0」しか見えなかった
-        # (2026-12-16 TDF指摘)。Windows の文字幅でも余るよう
-        # 余裕を持たせる
-        widths = {id(self.play_btn): 80, id(self.rate_btn): 96,
+        # (2026-12-16 TDF指摘)。Windows 実機の文字幅では
+        # 「0.25x ▼」が84pxあったので、余白込みで112pxにする
+        widths = {id(self.play_btn): 80, id(self.rate_btn): 112,
                   id(self.stop_btn): 56, id(self.ab_a_btn): 40,
                   id(self.ab_b_btn): 40, id(self.ab_clear_btn): 56}
         for btn in self.transport_btns:
