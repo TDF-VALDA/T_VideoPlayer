@@ -1,4 +1,4 @@
-# TVP v0.1.5 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.6 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -34,7 +34,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.5")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.6")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ：1.0x ▼")
@@ -58,6 +58,12 @@ check("開いたら即再生", window.player.playbackState(), QMediaPlayer.Playb
 window.show_video_info(); app.processEvents()
 check("情報別窓12項目", len(window._info_dialog.panel.value_labels), 12)
 window._info_dialog.close()
+# 別窓を閉じたらメイン画面がアクティブに戻る (実機の動き)。
+# アクティブに戻った直後のクリックはアクティブ化クリックと
+# して数えない仕様 (v0.1.6) のため、人がクリックするまでの
+# 間隔を置く
+window.activateWindow(); app.processEvents()
+time.sleep(0.3); app.processEvents()
 
 # シングルクリックで一時停止/再生 (映像部品へ実マウスイベント)
 def click_video():
@@ -72,6 +78,56 @@ click_video(); time.sleep(0.45); app.processEvents()
 check("シングルクリックで一時停止", window.player.playbackState(), QMediaPlayer.PlaybackState.PausedState)
 click_video(); time.sleep(0.45); app.processEvents()
 check("シングルクリックで再生", window.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+
+# v0.1.6: 非アクティブからの画面クリックは一時停止しない
+# (2026-12-17 TDF決定)。別窓をアクティブにして非アクティブ状態を作る
+def dblclick_video():
+    c = window.video.rect().center()
+    for et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+               QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease):
+        ev = QMouseEvent(et, QPointF(c), QPointF(window.video.mapToGlobal(c)),
+                         Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(window.video, ev)
+    app.processEvents()
+_other = QWidget()
+_other.setWindowTitle("other")
+_other.show(); _other.activateWindow(); app.processEvents()
+check("非アクティブ状態を作れた", window.isActiveWindow(), False)
+click_video(); time.sleep(0.45); app.processEvents()
+check("非アクティブからのクリックで一時停止しない",
+      window.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+# アクティブ化直後のクリックも数えない (Windowsでは
+# アクティブ化通知がクリックより先に届くため)
+window.activateWindow(); app.processEvents()
+click_video(); time.sleep(0.45); app.processEvents()
+check("アクティブ化直後のクリックで一時停止しない",
+      window.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+# アクティブになって少し経てば通常通り切り替わる
+click_video(); time.sleep(0.45); app.processEvents()
+check("アクティブ状態のクリックで一時停止",
+      window.player.playbackState(), QMediaPlayer.PlaybackState.PausedState)
+click_video(); time.sleep(0.45); app.processEvents()
+check("アクティブ状態のクリックで再生",
+      window.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+# 非アクティブ→クリック→すぐダブルクリックしても全画面にならない
+_other.activateWindow(); app.processEvents()
+check("再び非アクティブ", window.isActiveWindow(), False)
+click_video()
+window.activateWindow(); app.processEvents()
+dblclick_video(); time.sleep(0.45); app.processEvents()
+check("非アクティブからのダブルクリックで全画面にならない",
+      window._fullscreen, False)
+check("その時も再生状態不変",
+      window.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+# アクティブ状態のダブルクリックは従来通り全画面
+time.sleep(0.7); app.processEvents()
+dblclick_video(); app.processEvents()
+check("アクティブ状態のダブルクリックで全画面", window._fullscreen, True)
+dblclick_video(); app.processEvents()
+check("ダブルクリックで全画面を抜ける", window._fullscreen, False)
+_other.close(); window.activateWindow(); app.processEvents()
+time.sleep(0.3); app.processEvents()
 
 # A-B: ボタンの実クリックで設定→解除
 window.player.setPosition(1000); app.processEvents()
@@ -195,7 +251,7 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.5 レイアウト (横一列か数値で照合) ---
+# --- v0.1.6 レイアウト (横一列+右側の塊を数値で照合) ---
 check("再生ボタンは文字なし", window.play_btn.text(), "")
 # 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
 _playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -220,8 +276,8 @@ check("設定メニューで設定画面が開く", _settings_opened, [True])
 # 全画面ボタンがあって、動画なしでも押せる
 check("全画面ボタン", window.fullscreen_btn.text(), "全画面")
 check("全画面ボタン有効", window.fullscreen_btn.isEnabled(), True)
-# 再生ボタンは横一列に合う丸 (64x64)、緑の丸に三角/一時停止印
-check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (64, 64))
+# 再生ボタンは横一列に合う丸 (52x52)、緑の丸に三角/一時停止印
+check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (52, 52))
 def center(w):
     p = w.mapTo(window, w.rect().center())
     return p.x(), p.y()
@@ -229,43 +285,70 @@ px, py = center(window.play_btn)
 # 横一列: 停止 | ◀5S ◀1S ◀1F 再生 1F▶ 1S▶ 5S▶ | 全画面
 # 中心yが全て同じで、中心xが左から順に並ぶ。再生中心からの差も照合
 for name, btn, want in [
-    ("停止の位置", window.stop_btn, (-362, 0)),
-    ("5S戻しの位置", window.back5_btn, (-256, 0)),
-    ("1S戻しの位置", window.back1_btn, (-168, 0)),
-    ("1F戻しの位置", window.frame_back_btn, (-80, 0)),
-    ("1F送りの位置", window.frame_fwd_btn, (80, 0)),
-    ("1S送りの位置", window.fwd1_btn, (168, 0)),
-    ("5S送りの位置", window.fwd5_btn, (256, 0)),
-    ("全画面の位置", window.fullscreen_btn, (362, 0)),
+    ("停止の位置", window.stop_btn, (-290, 0)),
+    ("5S戻しの位置", window.back5_btn, (-204, 0)),
+    ("1S戻しの位置", window.back1_btn, (-134, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-64, 0)),
+    ("1F送りの位置", window.frame_fwd_btn, (64, 0)),
+    ("1S送りの位置", window.fwd1_btn, (134, 0)),
+    ("5S送りの位置", window.fwd5_btn, (204, 0)),
+    ("全画面の位置", window.fullscreen_btn, (290, 0)),
 ]:
     cx, cy = center(btn)
     check(name, (cx - px, cy - py), want)
 for name, btn, want in [
-    ("送りボタン大きさ", window.back5_btn, (80, 46)),
-    ("全画面ボタン大きさ", window.fullscreen_btn, (100, 46)),
-    ("停止ボタン大きさ", window.stop_btn, (100, 46)),
-    ("ピッチボタン大きさ", window.rate_btn, (240, 44)),
-    ("Aボタン大きさ", window.ab_a_btn, (64, 44)),
-    ("解除ボタン大きさ", window.ab_clear_btn, (92, 44)),
-    ("A-B時間大きさ", window.ab_label, (220, 44)),
+    ("送りボタン大きさ", window.back5_btn, (64, 38)),
+    ("全画面ボタン大きさ", window.fullscreen_btn, (84, 38)),
+    ("停止ボタン大きさ", window.stop_btn, (84, 38)),
+    ("ピッチボタン大きさ", window.rate_btn, (232, 36)),
+    ("Aボタン大きさ", window.ab_a_btn, (64, 36)),
+    ("解除ボタン大きさ", window.ab_clear_btn, (88, 36)),
+    ("A-B時間大きさ", window.ab_label, (232, 24)),
 ]:
     check(name, (btn.width(), btn.height()), want)
-# 下の段: 左にピッチ、右にA・B・解除・A-B時間。音量は時刻と同じ行
-check("ピッチは再生列の下", center(window.rate_btn)[1] > py, True)
-check("Aはピッチと同じ段", center(window.ab_a_btn)[1], center(window.rate_btn)[1])
-check("BはAの右", center(window.ab_b_btn)[0] > center(window.ab_a_btn)[0], True)
-check("解除はBの右", center(window.ab_clear_btn)[0] > center(window.ab_b_btn)[0], True)
-check("A-B時間は解除の右・同じ段",
-      center(window.ab_label)[0] > center(window.ab_clear_btn)[0]
-      and center(window.ab_label)[1] == center(window.rate_btn)[1], True)
-check("ピッチはAより左", center(window.rate_btn)[0] < center(window.ab_a_btn)[0], True)
-check("音量は時刻と同じ行・再生列の上",
-      center(window.volume_slider)[1] == center(window.time_label)[1]
-      and center(window.volume_slider)[1] < py, True)
+# 右側の塊 (layout_l の絵の配置): 上から音量、ピッチ、
+# A・B・解除、A-B時間表示。再生列より右にある
+check("右側の塊は再生列より右",
+      center(window.rate_btn)[0] > center(window.fullscreen_btn)[0], True)
+check("音量は右側の塊の一番上",
+      center(window.volume_slider)[1] < center(window.rate_btn)[1], True)
+check("音量ラベルはスライダーの左・同じ段",
+      center(window.volume_label)[0] < center(window.volume_slider)[0]
+      and center(window.volume_label)[1]
+      == center(window.volume_slider)[1], True)
+check("ピッチは音量の下・A-Bの上",
+      center(window.volume_slider)[1] < center(window.rate_btn)[1]
+      < center(window.ab_a_btn)[1], True)
+check("A・B・解除は同じ段で左から順",
+      center(window.ab_a_btn)[1] == center(window.ab_b_btn)[1]
+      == center(window.ab_clear_btn)[1]
+      and center(window.ab_a_btn)[0] < center(window.ab_b_btn)[0]
+      < center(window.ab_clear_btn)[0], True)
+check("A-B時間はA・B・解除の下",
+      center(window.ab_label)[1] > center(window.ab_a_btn)[1], True)
+check("ピッチとA-B時間は右側の塊の幅いっぱい",
+      (window.rate_btn.width(), window.ab_label.width()), (232, 232))
+# ボタンの文字が縦中央にある (字形の実寸で測る)
+for _name, _btn in [("送り", window.back5_btn),
+                    ("停止", window.stop_btn),
+                    ("全画面", window.fullscreen_btn),
+                    ("ピッチ", window.rate_btn),
+                    ("A", window.ab_a_btn),
+                    ("解除", window.ab_clear_btn)]:
+    _was_enabled = _btn.isEnabled()
+    _btn.setEnabled(True); app.processEvents()
+    _img = _btn.grab().toImage()
+    _ys = [y for y in range(_img.height())
+           for x in range(_img.width())
+           if _img.pixelColor(x, y).lightness() > 200]
+    _offset = (min(_ys) + max(_ys)) / 2 - _img.height() / 2
+    check(f"{_name}ボタンの文字が縦中央 (ずれ{_offset:+.1f}px)",
+          abs(_offset) <= 1.5, True)
+    _btn.setEnabled(_was_enabled)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (880, 540))
+                      window.minimumSize().height()), (960, 540))
 # 狭くしてもボタンが重ならない (最小サイズ)
-window.resize(880, 540)
+window.resize(960, 540)
 app.processEvents()
 rects = []
 for b in window.transport_btns + [window.fullscreen_btn,

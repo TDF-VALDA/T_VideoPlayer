@@ -88,6 +88,12 @@ window._info_dialog.close()
 # 全画面でコントロールが出た状態
 window.toggle_fullscreen()
 app.processEvents()
+# offscreen の画面は 800x800 しかなく、操作部分が
+# 重なって写るため、実機の全画面に近い大きさに戻して撮る
+window.resize(1280, 870)
+app.processEvents()
+window._place_controls()
+app.processEvents()
 time.sleep(0.3)
 app.processEvents()
 window._show_controls()

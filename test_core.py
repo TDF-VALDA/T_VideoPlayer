@@ -96,7 +96,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.5")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.6")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
@@ -121,22 +121,20 @@ check("再生列は横一列 (中心yが同じ)",
 check("再生列の左右の順番",
       [_center(b)[0] for b in _row]
       == sorted(_center(b)[0] for b in _row), True)
-check("再生ボタンは64pxの丸",
-      (window.play_btn.width(), window.play_btn.height()), (64, 64))
-check("ピッチとA-Bは再生列の下の段",
-      _center(window.rate_btn)[1] > _center(window.play_btn)[1]
-      and _center(window.ab_a_btn)[1] == _center(window.rate_btn)[1]
-      and _center(window.ab_label)[1] == _center(window.rate_btn)[1],
+check("再生ボタンは52pxの丸",
+      (window.play_btn.width(), window.play_btn.height()), (52, 52))
+# 右側の塊 (layout_l の絵の配置): 上から音量、ピッチ、
+# A・B・解除、A-B時間表示
+check("右側の塊の上下の順",
+      _center(window.volume_slider)[1] < _center(window.rate_btn)[1]
+      < _center(window.ab_a_btn)[1] < _center(window.ab_label)[1],
       True)
-check("A-B時間は解除の右",
-      _center(window.ab_label)[0] > _center(window.ab_clear_btn)[0],
-      True)
-check("音量は時刻と同じ行",
-      _center(window.volume_slider)[1] == _center(window.time_label)[1],
+check("右側の塊は再生列より右",
+      _center(window.rate_btn)[0] > _center(window.fullscreen_btn)[0],
       True)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (880, 540))
-window.resize(880, 540)
+                      window.minimumSize().height()), (960, 540))
+window.resize(960, 540)
 app.processEvents()
 _rects = []
 for _b in window.transport_btns + [window.fullscreen_btn,
