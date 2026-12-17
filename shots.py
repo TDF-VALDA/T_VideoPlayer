@@ -44,6 +44,9 @@ if os.path.isfile(video):
         app.processEvents()
         time.sleep(0.05)
     window.player.pause()
+    # 動画を開くと最適サイズになるため、撮影用に大きく戻す
+    window.resize(1280, 870)
+    app.processEvents()
     window.player.setPosition(2000)
     window.set_ab_point("A")
     window.player.setPosition(5000)

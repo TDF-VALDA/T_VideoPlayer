@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.6
+# T_VideoPlayer (TVP) v0.1.7
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -96,7 +96,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 BUILD_DATE = "2026-12-17"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -867,6 +867,28 @@ def loading_status_text(path):
     return "読み込み中: " + name if name else "読み込み中"
 
 
+def optimal_window_size(video_w, video_h, avail_w, avail_h,
+                        chrome_h, min_w=480, min_h=560):
+    """動画を開いた時のウィンドウの最適サイズを決める。
+
+    決め方 (2026-12-17 TDF決定): 動画は原寸を基本にし、
+    操作部分など映像以外の高さ (chrome_h) を足した
+    ウィンドウが画面の使える範囲 (avail_w x avail_h) に
+    収まるよう、大きい動画は比率を保って縮める。
+    小さい動画は無理に拡大せず、横は最小幅 min_w、
+    縦は最小高さ min_h を下限にする。
+    """
+    if video_w <= 0 or video_h <= 0:
+        return (min_w, min_h)
+    max_video_w = max(1, avail_w)
+    max_video_h = max(1, avail_h - chrome_h)
+    scale = min(1.0, max_video_w / video_w,
+                max_video_h / video_h)
+    width = max(min_w, int(round(video_w * scale)))
+    height = max(min_h, chrome_h + int(round(video_h * scale)))
+    return (width, height)
+
+
 def media_status_action(status):
     """メディア状態から読み込み表示の扱いを決める。
 
@@ -1177,15 +1199,19 @@ SEEK_SLIDER_STYLE = (
     " border: none; border-radius: 12px; }")
 
 # 音量スライダーも太めで、進んだ分は緑
+# 音量バーは縦 (2026-12-17 TDF決定)。カーソル上下で音量、
+# 左右で早送り・戻し、と向きを合わせるため
 VOLUME_SLIDER_STYLE = (
-    "QSlider::groove:horizontal { height: 12px;"
+    "QSlider::groove:vertical { width: 12px;"
     " background: #464c56; border-radius: 6px; }"
-    "QSlider::sub-page:horizontal { height: 12px;"
+    # 縦では sub-page がつまみの上側になるため、緑は
+    # 下側 (add-page) に付ける (音量の溜まりは下から)
+    "QSlider::sub-page:vertical { width: 12px;"
+    " background: #464c56; border-radius: 6px; }"
+    "QSlider::add-page:vertical { width: 12px;"
     " background: #5ac878; border-radius: 6px; }"
-    "QSlider::add-page:horizontal { height: 12px;"
-    " background: #464c56; border-radius: 6px; }"
-    "QSlider::handle:horizontal { width: 18px; height: 24px;"
-    " margin: -6px 0px; background: #f0f0f0;"
+    "QSlider::handle:vertical { width: 24px; height: 18px;"
+    " margin: 0px -6px; background: #f0f0f0;"
     " border: none; border-radius: 9px; }")
 
 
@@ -1198,11 +1224,15 @@ class MainWindow(mc.FamilyMainWindow):
         # FamilyMainWindow が前回の大きさと位置を戻す
         super().__init__()
         self.setWindowTitle("%s v%s" % (APP_NAME, VERSION))
-        self.resize(1180, 760)
-        # レイアウトが崩れない最小の大きさ。横は再生の一列
-        # (停止+送り6個+再生+全画面) が収まる幅、縦は横一列に
-        # 戻して操作部分が低くなった分 (2026-12-17)
-        self.setMinimumSize(960, 540)
+        # 動画が無い起動時は最小幅で出す (2026-12-17
+        # TDF決定)。位置は前回のまま、大きさだけ最小にする。
+        # 動画を開いたら、その動画の最適サイズに拡大する
+        self.resize(480, 560)
+        # レイアウトが崩れない最小の大きさ。横は案Pの送り2段
+        # が収まる幅で、画面右1/4ぐらいに置ける 480px まで
+        # 小さくできる (2026-12-17 TDF決定)。縦は操作部分
+        # (送り2段+停止+下段1列) が収まる高さ
+        self.setMinimumSize(480, 560)
         # ドロップはメイン画面で受け付け、位置が黒い再生画面の
         # 範囲内の時だけ受理する (HVE と同じ形)
         self.setAcceptDrops(True)
@@ -1327,7 +1357,8 @@ class MainWindow(mc.FamilyMainWindow):
         # 操作表示 (OSD): 操作したら映像の左上に半透明で
         # 約2秒出す (2026-12-16 TDF決定)。出すのは再生・
         # 一時停止・早送り・巻き戻し・速度変更 (「ピッチ：1.5x」)
-        # の4種だけ。マウス操作とフォーカスは邪魔しない。
+        # と音量変更 (「ボリューム：n%」、2026-12-17追加)。
+        # マウス操作とフォーカスは邪魔しない。
         #
         # OSD はメイン画面の中の部品ではなく、枠なしの
         # 別窓 (ツール窓) にする (2026-12-17 TDF報告
@@ -1386,13 +1417,9 @@ class MainWindow(mc.FamilyMainWindow):
         self.seek_slider.sliderReleased.connect(self._seek_finished)
         panel_layout.addWidget(self.seek_slider)
 
-        # レイアウト (2026-12-17):
-        # 再生まわりは横一列
-        # 「停止 | ◀5S ◀1S ◀1F 再生 1F▶ 1S▶ 5S▶ | 全画面」。
-        # 右側の塊は layout_l の絵の配置で、上から
-        # 「音量」ラベル+音量スライダー、ピッチボタン、
-        # A・B・解除、緑のA-B時間表示 (TDF決定)。
-        # ボタン全体は v0.1.5 より小さくした (TDF決定)
+        # レイアウトは案P (2026-12-17 TDF決定)。
+        # 送り2段+再生の上下に全画面・停止、下段1列。
+        # ボタン全体は v0.1.6 で小さくした (TDF決定)
         self.back5_btn = ControlButton("◀ 5S")
         self.back5_btn.clicked.connect(lambda: self.step_seconds(-5000))
         self.back1_btn = ControlButton("◀ 1S")
@@ -1401,8 +1428,8 @@ class MainWindow(mc.FamilyMainWindow):
         self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
         self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self.toggle_play)
-        # 全画面ボタン (2026-12-16 TDF決定)。再生の一列の
-        # 右端、停止と対の位置。動画を開いていなくても押せる。
+        # 全画面ボタン (2026-12-16 TDF決定)。再生の真上、
+        # 停止と対の位置。動画を開いていなくても押せる。
         # 全画面中も押せて抜けられる
         self.fullscreen_btn = ControlButton("全画面")
         self.fullscreen_btn.setToolTip("全画面表示の切り替え")
@@ -1410,7 +1437,7 @@ class MainWindow(mc.FamilyMainWindow):
         # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
         self.stop_btn = ControlButton("■ 停止")
         self.stop_btn.clicked.connect(self.stop_playback)
-        # ピッチボタンは右側の塊の2段目。
+        # ピッチボタンは下段1列の2番目。
         # 表記は「ピッチ：1.0x ▼」形式 (2026-12-16 TDF決定)
         self.rate_btn = ControlButton("ピッチ：1.0x ▼")
         self.rate_btn.setToolTip("再生速度")
@@ -1449,86 +1476,70 @@ class MainWindow(mc.FamilyMainWindow):
         ]
         for btn in self.transport_btns:
             btn.setEnabled(False)
-        # 小さくした大きさ (v0.1.6)。送り 80x46→64x38、
-        # 停止・全画面 100x46→84x38、再生 64→52、
-        # ピッチ 240x44→232x36、A・B 64x44→64x36、
-        # 解除 92x44→88x36
+        # 大きさ (v0.1.6 で全体を小さくし、v0.1.7 案Pで
+        # ピッチとA・B・解除の余白を詰めた)。送り 64x38、
+        # 停止・全画面 84x38、再生 52、ピッチ 152x36
+        # (案Pの140px程度。Windowsの文字幅でも
+        # 「ピッチ：0.25x ▼」が切れないよう少し広め)、
+        # A・B 40x36、解除 52x36
         for btn in (self.back5_btn, self.back1_btn,
                     self.frame_back_btn, self.frame_fwd_btn,
                     self.fwd1_btn, self.fwd5_btn):
             btn.setFixedSize(64, 38)
         self.fullscreen_btn.setFixedSize(84, 38)
         self.stop_btn.setFixedSize(84, 38)
-        self.rate_btn.setFixedSize(232, 36)
-        self.ab_a_btn.setFixedSize(64, 36)
-        self.ab_b_btn.setFixedSize(64, 36)
-        self.ab_clear_btn.setFixedSize(88, 36)
+        self.rate_btn.setFixedSize(152, 36)
+        self.ab_a_btn.setFixedSize(40, 36)
+        self.ab_b_btn.setFixedSize(40, 36)
+        self.ab_clear_btn.setFixedSize(52, 36)
 
-        # 左側: 時刻表示と再生の一列
-        left_column = QVBoxLayout()
-        left_column.setSpacing(6)
+        # 配置は案P (2026-12-17 TDF決定、layout_p.png):
+        # 送りボタン2段で横幅を縮め、画面右1/4に置ける形。
+        # 上段 ◀5S ◀1S 全画面 1S▶ 5S▶、中段 ◀1F 再生 1F▶、
+        # 再生の真下に停止、下段1列に音量 (縦バー)・ピッチ・
+        # A・B・解除、その下中央にA-B時間表示
         self.time_label = QLabel("0:00.000 / 0:00")
-        left_column.addWidget(self.time_label)
-        transport_row = QHBoxLayout()
-        transport_row.setSpacing(6)
-        transport_row.addWidget(
-            self.stop_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        transport_row.addSpacing(6)
-        for btn in (self.back5_btn, self.back1_btn,
-                    self.frame_back_btn, self.play_btn,
-                    self.frame_fwd_btn, self.fwd1_btn,
-                    self.fwd5_btn):
-            transport_row.addWidget(
-                btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        transport_row.addSpacing(6)
-        transport_row.addWidget(
-            self.fullscreen_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        transport_row.addStretch()
-        left_column.addLayout(transport_row)
-        left_column.addStretch()
+        panel_layout.addWidget(self.time_label)
 
-        # 右側の塊 (layout_l の絵の配置): 上から音量、
-        # ピッチ、A・B・解除、A-B時間表示
-        right_column = QVBoxLayout()
-        right_column.setSpacing(6)
-        volume_row = QHBoxLayout()
-        volume_row.setSpacing(8)
+        def centered_row(widgets, spacing=8):
+            row = QHBoxLayout()
+            row.setSpacing(spacing)
+            row.addStretch()
+            for widget in widgets:
+                row.addWidget(
+                    widget, 0, Qt.AlignmentFlag.AlignVCenter)
+            row.addStretch()
+            return row
+
+        panel_layout.addLayout(centered_row([
+            self.back5_btn, self.back1_btn, self.fullscreen_btn,
+            self.fwd1_btn, self.fwd5_btn]))
+        panel_layout.addLayout(centered_row([
+            self.frame_back_btn, self.play_btn,
+            self.frame_fwd_btn]))
+        panel_layout.addLayout(centered_row([self.stop_btn]))
+
+        # 下段1列: 音量 (縦バー)、ピッチ、A、B、解除。
+        # A・B・解除の間の無駄なスペースは詰める
         self.volume_label = QLabel("音量")
-        self.volume_label.setFixedWidth(44)
-        self.volume_label.setAlignment(
-            Qt.AlignmentFlag.AlignLeft
-            | Qt.AlignmentFlag.AlignVCenter)
-        volume_row.addWidget(self.volume_label)
-        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider = QSlider(Qt.Orientation.Vertical)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(max(0, min(100, volume)))
-        self.volume_slider.setFixedSize(180, 24)
+        self.volume_slider.setFixedSize(24, 36)
         self.volume_slider.setStyleSheet(VOLUME_SLIDER_STYLE)
         self.volume_slider.valueChanged.connect(self._volume_changed)
-        volume_row.addWidget(self.volume_slider)
-        right_column.addLayout(volume_row)
-        right_column.addWidget(self.rate_btn)
-        ab_row = QHBoxLayout()
-        ab_row.setSpacing(8)
-        ab_row.addWidget(self.ab_a_btn)
-        ab_row.addWidget(self.ab_b_btn)
-        ab_row.addWidget(self.ab_clear_btn)
-        right_column.addLayout(ab_row)
-        # A・Bの時刻はA・B・解除の下に緑で出す
-        # (layout_l の絵の配置)
+        panel_layout.addLayout(centered_row([
+            self.volume_label, self.volume_slider, self.rate_btn,
+            self.ab_a_btn, self.ab_b_btn, self.ab_clear_btn],
+            spacing=6))
+        # A・Bの時刻は下段1列の下、中央に緑で出す (案P)
         self.ab_label = QLabel("")
         self.ab_label.setAlignment(
             Qt.AlignmentFlag.AlignHCenter
             | Qt.AlignmentFlag.AlignVCenter)
-        self.ab_label.setFixedSize(232, 24)
+        self.ab_label.setFixedHeight(24)
         self.ab_label.setStyleSheet("color: #96e6af;")
-        right_column.addWidget(self.ab_label)
-
-        controls_row = QHBoxLayout()
-        controls_row.setSpacing(16)
-        controls_row.addLayout(left_column, 1)
-        controls_row.addLayout(right_column)
-        panel_layout.addLayout(controls_row)
+        panel_layout.addWidget(self.ab_label)
         root.addWidget(self.controls_panel)
         # 全画面でコントロール上をマウスが動いた分も拾う
         # (ボタン等の子部品に吸われると、動かしているのに
@@ -1628,12 +1639,15 @@ class MainWindow(mc.FamilyMainWindow):
                 # 離した時も止める (ボタンのクリックにしない)
                 return True
         if event.type() == QEvent.Type.KeyPress and \
-                event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            # 左右矢印も、ボタン等にフォーカスがある状態で
-            # 確実に効くよう先に拾う (スペースと同じ理由。
-            # 2026-12-17)。別窓・文字入力欄・開いている
-            # メニュー・スライダーでは通常の操作を邪魔しない
-            # (スライダーの左右はスライダー操作を優先)
+                event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right,
+                                Qt.Key.Key_Up, Qt.Key.Key_Down):
+            # カーソルキーは、どこにフォーカスがあっても
+            # 上下で音量、左右で早送り・戻しにする
+            # (2026-12-17 TDF決定)。音量バーにフォーカスが
+            # 残ると画面クリック後でも矢印で音量が動いて
+            # しまうため、スライダーでも優先する。
+            # 別窓・文字入力欄・開いているメニューでは
+            # 通常の操作を邪魔しない
             app = QApplication.instance()
             focus = app.focusWidget() if app is not None else None
             if app is not None and \
@@ -1644,8 +1658,14 @@ class MainWindow(mc.FamilyMainWindow):
                     (focus is None or focus.window() is self) and \
                     not isinstance(
                         focus, (QLineEdit, QTextEdit, QPlainTextEdit,
-                                QSpinBox, QComboBox, QSlider)):
-                if self._seek_key(event.key(), event.modifiers()):
+                                QSpinBox, QComboBox)):
+                if event.key() in (Qt.Key.Key_Up,
+                                   Qt.Key.Key_Down):
+                    if self._volume_key(event.key(),
+                                        event.modifiers()):
+                        return True
+                elif self._seek_key(event.key(),
+                                    event.modifiers()):
                     return True
         # 再生画面・子部品宛ての drag/drop は、位置をメイン画面
         # 座標へ直して同じ判定にかける。子部品に吸われて
@@ -1810,6 +1830,9 @@ class MainWindow(mc.FamilyMainWindow):
             if self._loading:
                 self._hide_loading()
                 self._fill_info_from_metadata()
+                # 動画を開いたら最適サイズに拡大する
+                # (2026-12-17 TDF決定)
+                self._fit_window_to_video()
                 # 続き再生: 覚えた位置へ飛ぶ。動画の長さ以上なら
                 # 頭から (見終わった扱い)
                 if self._pending_autoplay:
@@ -1880,6 +1903,69 @@ class MainWindow(mc.FamilyMainWindow):
         self._video_info = info
         if self._info_dialog is not None:
             self._info_dialog.set_info(info)
+
+    def _fit_window_to_video(self):
+        """動画の最適サイズにウィンドウを合わせる。
+
+        原寸を基本に、画面に収まる範囲まで比率を保って
+        縮める (optimal_window_size)。画面の近い側の辺を
+        基準にして内側へ大きくする (2026-12-17 TDF決定。
+        右上なら左・下へ、左上なら右・下へ)。画面から
+        はみ出す場合は画面内に収まるよう寄せる。
+        全画面中・最大化中は勝手に変えない。
+        """
+        if self._fullscreen or self.isFullScreen() \
+                or self.isMaximized() or self.isMinimized():
+            return
+        video_w = self._video_info.get("width") or 0
+        video_h = self._video_info.get("height") or 0
+        if not video_w or not video_h:
+            return
+        screen = self.screen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        # 映像以外の高さ (メニュー・ファイル名・操作部分・
+        # 状態表示) と、窓枠の分を差し引いて計算する。
+        # 読み込みバーは消えた直後でレイアウトが追いついて
+        # いないことがあるため、部品の高さから数える
+        chrome_h = (self.menuBar().height()
+                    + self.top_spacer.height()
+                    + max(self.file_label.height(),
+                          self.file_label.sizeHint().height())
+                    + self.controls_panel.sizeHint().height()
+                    + self.status_label.height())
+        frame_w = self.frameGeometry().width() - self.width()
+        frame_h = self.frameGeometry().height() - self.height()
+        width, height = optimal_window_size(
+            int(video_w), int(video_h),
+            avail.width() - frame_w, avail.height() - frame_h,
+            chrome_h,
+            self.minimumSize().width(),
+            self.minimumSize().height())
+        # 画面の近い側の辺を基準にして内側へ大きくする。
+        # 右半分にあれば右端基準で左へ、左半分なら左端
+        # 基準で右へ。下半分にあれば下端基準で上へ、
+        # 上半分なら上端基準で下へ (2026-12-17 TDF決定)
+        frame = self.frameGeometry()
+        anchor_right = (frame.x() + frame.width() / 2
+                        >= avail.x() + avail.width() / 2)
+        anchor_bottom = (frame.y() + frame.height() / 2
+                         >= avail.y() + avail.height() / 2)
+        right = frame.x() + frame.width()
+        bottom = frame.y() + frame.height()
+        left = frame.x()
+        top = frame.y()
+        self.resize(width, height)
+        frame = self.frameGeometry()
+        x = right - frame.width() if anchor_right else left
+        y = bottom - frame.height() if anchor_bottom else top
+        x = max(avail.x(), min(x, avail.x() + avail.width()
+                               - frame.width()))
+        y = max(avail.y(), min(y, avail.y() + avail.height()
+                               - frame.height()))
+        self.move(x + (self.x() - frame.x()),
+                  y + (self.y() - frame.y()))
 
     # --- 操作表示 (OSD) ---
 
@@ -2169,8 +2255,9 @@ class MainWindow(mc.FamilyMainWindow):
         # スペースで再生/一時停止、Alt+Enter / F11 で全画面切替、
         # 全画面中の Esc は全画面を抜ける (通常画面の Esc は終了)。
         # 左右矢印単独で5秒、Shift+左右で1秒、Ctrl+左右で5秒、
-        # , . キーで1F移動。
-        # スライダーにフォーカスがある時の左右矢印はスライダー操作を優先する
+        # , . キーで1F移動。上下矢印で音量変更。
+        # カーソルキーはフォーカス位置によらず効く
+        # (通常は eventFilter が先に拾う)
         key = event.key()
         if key == Qt.Key.Key_Escape and self._fullscreen:
             self._exit_fullscreen()
@@ -2195,8 +2282,10 @@ class MainWindow(mc.FamilyMainWindow):
             self.step_frame(1)
             event.accept()
             return
-        if not isinstance(self.focusWidget(), QSlider) \
-                and self._seek_key(key, event.modifiers()):
+        if self._volume_key(key, event.modifiers()):
+            event.accept()
+            return
+        if self._seek_key(key, event.modifiers()):
             event.accept()
             return
         super().keyPressEvent(event)
@@ -2262,9 +2351,33 @@ class MainWindow(mc.FamilyMainWindow):
         # 速度の表示は「ピッチ：1.5x」の形 (2026-12-16 TDF指定)
         self.show_osd("ピッチ：%s" % format_playback_rate(rate))
 
+    def _volume_key(self, key, modifiers):
+        """上下矢印の音量変更。処理したら True。
+
+        上で上げる、下で下げる。刻みは5% (2026-12-17、
+        TDF未指定のため5%刻み)。音量バーは縦で、
+        カーソルの向きと合わせる。
+        """
+        if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            return False
+        if modifiers & (Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.AltModifier
+                        | Qt.KeyboardModifier.MetaModifier):
+            return False
+        delta = 5 if key == Qt.Key.Key_Up else -5
+        value = max(0, min(100, self.volume_slider.value() + delta))
+        # 値が変われば _volume_changed がOSDを出す。
+        # 端で変わらない時も今の音量を出す
+        self.volume_slider.setValue(value)
+        self.show_osd("ボリューム：%d%%" % value)
+        return True
+
     def _volume_changed(self, value):
-        # 保存しない。次回起動も50%から始める
+        # 保存しない。次回起動も50%から始める。
+        # 変更中は左上に「ボリューム：n%」を出す
+        # (2026-12-17 TDF決定)
         self.audio.setVolume(value / 100.0)
+        self.show_osd("ボリューム：%d%%" % value)
 
     def _player_error(self, error, message):
         if error == QMediaPlayer.Error.NoError:
