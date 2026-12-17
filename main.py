@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.9
+# T_VideoPlayer (TVP) v0.1.12
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -27,9 +27,12 @@
 # PySide6 に足した分を読みに行きます
 # (_enable_bundled_multimedia 参照)。
 
+import getpass
+import json
 import os
 import struct
 import sys
+import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -70,6 +73,7 @@ from PySide6.QtGui import (
     QColor, QCursor, QPainter, QPen, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -96,7 +100,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 BUILD_DATE = "2026-12-18"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -1392,6 +1396,8 @@ class MainWindow(mc.FamilyMainWindow):
         # 時間表示が残り時間かどうか (クリックで切替、保持する)
         self._time_remaining = bool(STORE.get("time_remaining"))
         self._last_position = 0
+        # ホイールの細かい回転の溜め (1ノッチ=120で音量5%)
+        self._wheel_remainder = 0
         # 全画面とコントロールの出し入れ
         self._fullscreen = False
         # 最後に見たマウス位置。全画面に入った瞬間や窓が動いた
@@ -1828,6 +1834,30 @@ class MainWindow(mc.FamilyMainWindow):
                         return True
                 elif self._seek_key(event.key(),
                                     event.modifiers()):
+                    return True
+        if event.type() == QEvent.Type.Wheel:
+            # ホイール上下で音量上下 (2026-12-18 TDF命令)。
+            # 上で上げる、下で下げる。刻みはカーソル上下と
+            # 同じ5%。映像上・全画面・操作パネル上でも効く。
+            # シークバーや音量バー上でもここで先に拾って
+            # 止めるので、二重には効かない。設定ダイアログ等の
+            # 別窓や開いているメニューでは通常の操作を邪魔しない
+            app = QApplication.instance()
+            target_window = watched.window() \
+                if isinstance(watched, QWidget) else None
+            if app is not None and \
+                    app.activeModalWidget() is None and \
+                    app.activePopupWidget() is None and \
+                    target_window in (self, self.controls_panel):
+                delta = event.angleDelta().y()
+                if not delta:
+                    delta = event.pixelDelta().y()
+                if delta:
+                    self._wheel_remainder += delta
+                    steps = int(self._wheel_remainder / 120)
+                    if steps:
+                        self._wheel_remainder -= steps * 120
+                        self._change_volume(5 * steps)
                     return True
         # 再生画面・子部品宛ての drag/drop は、位置をメイン画面
         # 座標へ直して同じ判定にかける。子部品に吸われて
@@ -2593,13 +2623,16 @@ class MainWindow(mc.FamilyMainWindow):
                         | Qt.KeyboardModifier.AltModifier
                         | Qt.KeyboardModifier.MetaModifier):
             return False
-        delta = 5 if key == Qt.Key.Key_Up else -5
+        self._change_volume(5 if key == Qt.Key.Key_Up else -5)
+        return True
+
+    def _change_volume(self, delta):
+        """音量を delta% 変えて「ボリューム：n%」を出す。"""
         value = max(0, min(100, self.volume_slider.value() + delta))
         # 値が変われば _volume_changed がOSDを出す。
         # 端で変わらない時も今の音量を出す
         self.volume_slider.setValue(value)
         self.show_osd("ボリューム：%d%%" % value)
-        return True
 
     def _volume_changed(self, value):
         # 保存しない。次回起動も50%から始める。
@@ -2688,6 +2721,104 @@ def add_multimedia_plugin_path(app):
     return None
 
 
+# ----------------------------------------------------------------------
+# 起動中のTVPへ動画を渡す (単一起動のまま開き直す)
+# ----------------------------------------------------------------------
+# 複数起動は家族共通で禁止だが、起動中に動画ファイルを
+# ダブルクリックしたら、その動画を起動中のTVPで開く
+# (2026-12-18 TDF命令)。2つ目の起動はファイルパスを
+# ローカルソケット (Windowsでは名前付きパイプ) で
+# 起動中のTVPへ渡して、すぐ終了する。
+
+def _instance_server_name():
+    """起動中TVPへの受け渡し窓口の名前。利用者ごとに分ける。"""
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = ""
+    return "T_VideoPlayer-%s" % (user or "default")
+
+
+def _send_to_running_instance(path):
+    """起動中のTVPへ動画パスを渡す。渡せたら True。
+
+    path が None の時は「窓を前面に出して」だけを伝える
+    (ファイル無しの2つ目起動)。起動直後で受け口がまだ
+    できていない場合に備え、少しの間くり返し試す。
+    """
+    if sys.platform == "win32":
+        # 起動中TVPが窓を前面に出せるよう許可しておく
+        # (Windowsの前面化制限対策。失敗しても続ける)
+        try:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)
+        except Exception:
+            pass
+    payload = json.dumps({"path": path}).encode("utf-8")
+    deadline = time.monotonic() + 3.0
+    while True:
+        sock = QLocalSocket()
+        sock.connectToServer(_instance_server_name())
+        if sock.waitForConnected(300):
+            sock.write(payload)
+            sock.flush()
+            if sock.bytesToWrite() == 0 \
+                    or sock.waitForBytesWritten(2000):
+                # 受け取った合図を待ってから終わる
+                # (渡す前に終了して取りこぼさないため)
+                sock.waitForReadyRead(2000)
+                sock.disconnectFromServer()
+                return True
+            sock.abort()
+            return False
+        sock.abort()
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
+class InstanceServer:
+    """起動中TVP側の受け口。渡された動画を開き、窓を前面に出す。"""
+
+    def __init__(self, window):
+        self.window = window
+        self.server = QLocalServer()
+        # 前回の異常終了で残った受け口があれば片付ける
+        QLocalServer.removeServer(_instance_server_name())
+        self.server.newConnection.connect(self._on_connection)
+        self.server.listen(_instance_server_name())
+
+    def _on_connection(self):
+        sock = self.server.nextPendingConnection()
+        if sock is None:
+            return
+        sock.readyRead.connect(lambda: self._on_ready(sock))
+        sock.disconnected.connect(sock.deleteLater)
+        # すでに届いている分があればすぐ読む
+        if sock.bytesAvailable():
+            self._on_ready(sock)
+
+    def _on_ready(self, sock):
+        data = bytes(sock.readAll())
+        if not data:
+            return
+        try:
+            path = json.loads(data.decode("utf-8")).get("path")
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            path = None
+        # 受け取った合図を返す (2つ目の起動はこれを待つ)
+        sock.write(b"OK")
+        sock.flush()
+        window = self.window
+        if window.isMinimized():
+            window.showNormal()
+        window.raise_()
+        window.activateWindow()
+        if path:
+            # 自動再生・続き位置は通常の開き方と同じ
+            window.set_input(path)
+
+
 def main():
     # タスクバーで兄弟アプリとまとめられないよう名乗る
     # (QApplication を作る前。家族共通部品)
@@ -2701,9 +2832,15 @@ def main():
     add_multimedia_plugin_path(app)
     mc.apply_base_palette(app)
     app.setStyleSheet(app.styleSheet() + SCROLLBAR_STYLE)
-    # 2重起動の禁止 (家族共通の決まり)
+    # 2重起動の禁止 (家族共通の決まり)。すでに起動していたら、
+    # 渡された動画を起動中のTVPで開いてもらい、自分は終了する
+    # (2026-12-18 TDF命令)。ファイル無しの時は起動中の窓を
+    # 前面に出す。受け渡しに失敗した時だけ従来の表示を出す
     lock = mc.acquire_single_instance("T_VideoPlayer.lock")
     if lock is None:
+        path = sys.argv[1] if len(sys.argv) > 1 else None
+        if _send_to_running_instance(path):
+            return
         mc.notify_already_running(APP_NAME)
         return
     app._lock = lock  # ロックをアプリと一緒に生かしておく
@@ -2714,6 +2851,8 @@ def main():
     app.setFont(font)
     app.setWindowIcon(mc.load_app_icon(ICON_PNG_PATH))
     window = MainWindow()
+    # 2つ目の起動から動画を受け取る受け口を開く
+    app._instance_server = InstanceServer(window)
     window.show()
     # 保存済みの文字サイズを、起動直後の表示にも効かせる
     # (app.setFont だけでは Windows で効かない前例があるため)

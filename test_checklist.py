@@ -1,4 +1,4 @@
-# TVP v0.1.11 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.12 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.11")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.12")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -401,6 +401,78 @@ wait_for(lambda: window.player.playbackState()
          == QMediaPlayer.PlaybackState.PlayingState)
 app.processEvents()
 check("再生で停止表示が消える", window.status_label.text(), "")
+
+# v0.1.12: ホイール上下で音量上下 (2026-12-18 TDF命令)。
+# 上で+5%、下で-5%、OSD「ボリューム：n%」。
+# 映像上・シークバー上・音量バー上・全画面で二重に効かない
+from PySide6.QtGui import QWheelEvent
+def send_wheel(widget, angle_y):
+    c = widget.rect().center()
+    ev = QWheelEvent(QPointF(c), QPointF(widget.mapToGlobal(c)),
+                     QPoint(0, 0), QPoint(0, angle_y),
+                     Qt.MouseButton.NoButton,
+                     Qt.KeyboardModifier.NoModifier,
+                     Qt.ScrollPhase.NoScrollPhase, False)
+    app.sendEvent(widget, ev)
+    app.processEvents()
+window.volume_slider.setValue(50); app.processEvents()
+send_wheel(window.video, 120)
+check("ホイール上で音量+5%とOSD",
+      (window.volume_slider.value(), window.osd_label.text()),
+      (55, "ボリューム：55%"))
+seek_before = window.seek_slider.value()
+send_wheel(window.seek_slider, -120)
+check("シークバー上のホイール下で音量-5%のみ",
+      (window.volume_slider.value(),
+       window.seek_slider.value() == seek_before), (50, True))
+send_wheel(window.volume_slider, 120)
+check("音量バー上のホイール上で二重に効かない",
+      window.volume_slider.value(), 55)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+send_wheel(window.video, -120)
+check("全画面でホイール下で音量-5%",
+      (window._fullscreen, window.volume_slider.value()),
+      (True, 50))
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+
+# v0.1.12: 起動中に動画をダブルクリックしたら、起動中の
+# TVPでその動画を開く (2026-12-18 TDF命令)。2つ目の起動が
+# パスを渡す経路を、別スレッドからの送信で確認する。
+# 自動再生と続き位置 (4000ms) が適用されること
+import threading
+MKV = "/tmp/tvp-test/silent.mkv"
+tvp.STORE.set("resume_positions",
+              tvp.resume_update(tvp.STORE.get("resume_positions"),
+                                MKV, 4000))
+instance_server = tvp.InstanceServer(window)
+sent = {}
+def send_path():
+    sent["ok"] = tvp._send_to_running_instance(MKV)
+thread = threading.Thread(target=send_path)
+thread.start()
+wait_for(lambda: window._input_path == MKV
+         and window.player.position() >= 4000
+         and window.player.playbackState()
+         == QMediaPlayer.PlaybackState.PlayingState)
+thread.join(timeout=5)
+check("2つ目の起動から渡された動画を開く",
+      (sent.get("ok"), window._input_path), (True, MKV))
+check("渡された動画に続き位置が適用される",
+      window.player.position() >= 4000, True)
+check("渡された動画は自動再生",
+      window.player.playbackState(),
+      QMediaPlayer.PlaybackState.PlayingState)
+# ファイル無しの2つ目起動は、動画を変えず前面に出すだけ
+sent.clear()
+thread = threading.Thread(
+    target=lambda: sent.update(
+        ok=tvp._send_to_running_instance(None)))
+thread.start()
+wait_for(lambda: sent.get("ok") is True)
+thread.join(timeout=5)
+check("ファイル無しの2つ目起動は前面に出すだけ",
+      (sent.get("ok"), window._input_path), (True, MKV))
+instance_server.server.close()
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)
