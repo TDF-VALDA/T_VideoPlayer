@@ -1,4 +1,4 @@
-# TVP v0.1.10 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.11 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -6,7 +6,7 @@ sys.path.insert(0, "/home/hatch/workspace/tvp-dev")
 sys.path.insert(0, "/home/hatch/workspace/common-parts")
 import main as tvp
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QCursor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.10")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.11")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -186,7 +186,11 @@ window.play_btn.setFocus(); app.processEvents()
 send_key(Qt.Key.Key_F11); app.processEvents()
 check("F11で全画面", window._fullscreen, True)
 check("F11直後コントロール非表示", window.controls_panel.isVisible(), False)
-# 全画面中スペース (ボタンフォーカス)
+# 全画面中スペース (ボタンフォーカス)。パネルは別窓なので、
+# マウス移動で出してからフォーカスする (実経路)
+window._mouse_moved(QCursor.pos() + QPoint(60, 60))
+app.processEvents()
+check("全画面パネル表示", window.controls_panel.isVisible(), True)
 window.play_btn.setFocus(); app.processEvents()
 state = window.player.playbackState()
 for et in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
@@ -368,7 +372,7 @@ check("全画面入直後は非表示", window.controls_panel.isVisible(), False
 # 実マウス移動でパネルが出ること (内部関数を直接呼ばない。
 # Windowsでは映像描画面がMouseMoveを吸うため、カーソル位置の
 # 見張りでも出ることを合わせて確認する)
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QCursor
 QCursor.setPos(window.video.mapToGlobal(window.video.rect().center())
                + type(window.video.rect().center())(30, 30))
 QTest.qWait(300)
@@ -383,6 +387,20 @@ check("3秒で全画面コントロール非表示",
 QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
 check("Escで全画面を抜ける", window._fullscreen, False)
+
+# v0.1.11: 「停止しました。」は時間では消えず、
+# 正常に再生が始まったら消える (2026-12-18 TDF決定)
+QTest.mouseClick(window.stop_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("停止で停止しました表示", window.status_label.text(), "停止しました。")
+QTest.qWait(3200)
+app.processEvents()
+check("停止表示は時間で消えない", window.status_label.text(), "停止しました。")
+QTest.mouseClick(window.play_btn, Qt.MouseButton.LeftButton)
+wait_for(lambda: window.player.playbackState()
+         == QMediaPlayer.PlaybackState.PlayingState)
+app.processEvents()
+check("再生で停止表示が消える", window.status_label.text(), "")
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

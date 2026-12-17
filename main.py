@@ -96,8 +96,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.10"
-BUILD_DATE = "2026-12-17"
+VERSION = "0.1.11"
+BUILD_DATE = "2026-12-18"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
 # 2026-12-15 TDF指示)。前回の音量は覚えない
@@ -958,7 +958,7 @@ class LoadingBar(QWidget):
             "QProgressBar { border: 1px solid #888; height: 22px; }"
             "QProgressBar::chunk { background: #0078d7; width: 12px;"
             " margin: 1px; }"
-        )
+       )
         layout.addWidget(self.bar, 1)
         self.status_label = QLabel("")
         layout.addWidget(self.status_label)
@@ -1342,8 +1342,25 @@ class MainWindow(mc.FamilyMainWindow):
         self.setWindowTitle("%s v%s" % (APP_NAME, VERSION))
         # 動画が無い起動時は最小幅で出す (2026-12-17
         # TDF決定)。位置は前回のまま、大きさだけ最小にする。
-        # 動画を開いたら、その動画の最適サイズに拡大する
-        self.resize(480, 495)
+        # 動画を開いたら、その動画の最適サイズに拡大する。
+        # 縮小は拡大の逆操作にする: 保存された拡大後の窓の
+        # 近い辺 (右半分なら右端、下半分なら下端) を基準に
+        # 480x495 へ縮める。左上固定で縮めると、右端基準で
+        # 広がった分だけ閉じて開くたびに窓が左・上へずれる
+        # (2026-12-18 TDF指摘「位置記憶がおかしい」)
+        self.setWindowState(Qt.WindowState.WindowNoState)
+        rect = self.geometry()
+        screen = self.screen()
+        avail = screen.availableGeometry() if screen else rect
+        x = rect.x()
+        y = rect.y()
+        if rect.center().x() >= avail.center().x():
+            x = rect.x() + rect.width() - 480
+        if rect.center().y() >= avail.center().y():
+            y = rect.y() + rect.height() - 495
+        x = max(avail.x(), min(x, avail.x() + avail.width() - 480))
+        y = max(avail.y(), min(y, avail.y() + avail.height() - 495))
+        self.setGeometry(x, y, 480, 495)
         # レイアウトが崩れない最小の大きさ。横は案Z3の送り2段
         # が収まる幅で、画面右1/4ぐらいに置ける 480px まで
         # 小さくできる (2026-12-17 TDF決定)。縦は操作部分
@@ -1361,6 +1378,11 @@ class MainWindow(mc.FamilyMainWindow):
         # 続き再生: 読み込み完了後にこの位置へ飛ぶ
         self._pending_resume_ms = None
         self._pending_autoplay = False
+        # 今開いた動画の LoadingMedia を見たか。切り替え時は
+        # 前の動画の LoadedMedia が先に届くことがあり、それを
+        # 読み込み完了と誤認すると続き位置が捨てられる
+        # (2026-12-18 TDF指摘「レジューム再生もダメ」)
+        self._load_started = False
         # 見終わり・停止で続き位置を消した直後は保存し直さない
         self._resume_cleared = False
         self._last_saved_position = -1
@@ -1667,6 +1689,9 @@ class MainWindow(mc.FamilyMainWindow):
         self.status_label = QLabel("")
         self.status_label.setFixedHeight(22)
         root.addWidget(self.status_label)
+        # 状態表示は時間で消さず、正常に再生が始まったら
+        # 消す (2026-12-18 TDF決定: 時間で消えると確認
+        # できない場合がありそうなため)
         # 設定ボタンは置かない (2026-12-17 TDF指摘)。
         # 設定はメニューの「設定」から開く
 
@@ -1730,6 +1755,25 @@ class MainWindow(mc.FamilyMainWindow):
         self._handle_drop(event, event.position().toPoint())
 
     def eventFilter(self, watched, event):
+        # 全画面パネルは別窓なので、パネルにフォーカスがある時の
+        # F11 / Alt+Enter / Esc もここで拾う
+        if event.type() == QEvent.Type.KeyPress and (
+                event.key() == Qt.Key.Key_F11
+                or (event.key() in (Qt.Key.Key_Return,
+                                    Qt.Key.Key_Enter)
+                    and event.modifiers()
+                    & Qt.KeyboardModifier.AltModifier)
+                or (event.key() == Qt.Key.Key_Escape
+                    and self._fullscreen)):
+            app = QApplication.instance()
+            focus = app.focusWidget() if app is not None else None
+            if focus is None or focus.window() in (
+                    self, self.controls_panel):
+                if event.key() == Qt.Key.Key_Escape:
+                    self._exit_fullscreen()
+                else:
+                    self.toggle_fullscreen()
+                return True
         if event.type() in (QEvent.Type.KeyPress,
                             QEvent.Type.KeyRelease) and \
                 event.key() == Qt.Key.Key_Space and \
@@ -1745,7 +1789,8 @@ class MainWindow(mc.FamilyMainWindow):
                     app.activeModalWidget() is None and \
                     app.activePopupWidget() is None and \
                     (self.isActiveWindow()
-                     or app.activeWindow() is self.osd_label) and not isinstance(
+                     or app.activeWindow() is self.osd_label
+                     or app.activeWindow() is self.controls_panel) and not isinstance(
                         focus, (QLineEdit, QTextEdit, QPlainTextEdit,
                                 QSpinBox, QComboBox)):
                 if event.type() == QEvent.Type.KeyPress and \
@@ -1769,8 +1814,10 @@ class MainWindow(mc.FamilyMainWindow):
                     app.activeModalWidget() is None and \
                     app.activePopupWidget() is None and \
                     (self.isActiveWindow()
-                     or app.activeWindow() is self.osd_label) and \
-                    (focus is None or focus.window() is self) and \
+                     or app.activeWindow() is self.osd_label
+                     or app.activeWindow() is self.controls_panel) and \
+                    (focus is None or focus.window() is self
+                     or focus.window() is self.controls_panel) and \
                     not isinstance(
                         focus, (QLineEdit, QTextEdit, QPlainTextEdit,
                                 QSpinBox, QComboBox)):
@@ -1846,7 +1893,7 @@ class MainWindow(mc.FamilyMainWindow):
         problem = video_error(path)
         if problem:
             QMessageBox.warning(self, APP_NAME, problem)
-            self.status_label.setText("開けませんでした。")
+            self._set_status("開けませんでした。")
             return
         # 前の動画の続き位置を覚えてから切り替える
         if self._input_path and os.path.abspath(path) != \
@@ -1881,11 +1928,17 @@ class MainWindow(mc.FamilyMainWindow):
             resume_ms = resume_lookup(
                 STORE.get("resume_positions"), path)
         self._pending_resume_ms = resume_ms
+        self._load_started = False
         self._resume_cleared = False
         self._last_position = 0
         self._last_saved_position = -1
         # ドロップ直後から読み込み中が分かるよう、先にバーを出す
         self._show_loading(path)
+        # 同じ動画の開き直し (見終わり後など) は、一度空にして
+        # から開く。同じURLのままだと読み込み通知が来ず、
+        # 終わりの位置のままになることがある
+        if self.player.source() == QUrl.fromLocalFile(path):
+            self.player.setSource(QUrl())
         self.player.setSource(QUrl.fromLocalFile(path))
         self._pending_autoplay = True
         # プレイヤーなので開いたら即再生する (2026-12-16)。
@@ -1934,22 +1987,19 @@ class MainWindow(mc.FamilyMainWindow):
         for btn in self.transport_btns:
             btn.setEnabled(False)
         self.seek_slider.setEnabled(False)
-        self.status_label.setText("読み込みを中止しました。")
+        self._set_status("読み込みを中止しました。")
 
     def _media_status_changed(self, status):
         action = media_status_action(status)
         if action == "show":
+            self._load_started = True
             if not self._loading:
                 self._show_loading(self._input_path)
         elif action == "hide":
-            if self._loading:
+            if self._loading and self._load_started:
                 self._hide_loading()
-                self._fill_info_from_metadata()
-                # 動画を開いたら最適サイズに拡大する
-                # (2026-12-17 TDF決定)
-                self._fit_window_to_video()
-                # 続き再生: 覚えた位置へ飛ぶ。動画の長さ以上なら
-                # 頭から (見終わった扱い)
+                # 続き再生を先に適用する (情報取得や窓拡大で
+                # 例外が出ても続き位置を捨てないため)
                 if self._pending_autoplay:
                     # 読み込み前に出した再生指示が効いていない
                     # 場合に備え、読み込み完了でもう一度再生する
@@ -1963,17 +2013,21 @@ class MainWindow(mc.FamilyMainWindow):
                             self._pending_resume_ms)
                         self._last_position = self._pending_resume_ms
                     self._pending_resume_ms = None
+                self._fill_info_from_metadata()
+                # 動画を開いたら最適サイズに拡大する
+                # (2026-12-17 TDF決定)
+                self._fit_window_to_video()
                 # パス付きの状態文言は出さない (HVE と同じ形)。
                 # ファイル名は上のファイル名ラベルで分かる
-                self.status_label.setText("")
+                self._set_status("")
         elif action == "end":
             # 本当に最後まで再生したら、次回は頭から (2026-12-16)
             self._hide_loading()
             self._clear_resume()
-            self.status_label.setText("終了しました。")
+            self._set_status("終了しました。")
         elif action == "error":
             self._hide_loading()
-            self.status_label.setText("再生できませんでした。")
+            self._set_status("再生できませんでした。")
 
     def _fill_info_from_metadata(self):
         """箱で取れなかった項目を再生側メタデータで補う。
@@ -2107,6 +2161,11 @@ class MainWindow(mc.FamilyMainWindow):
         # 画面上の座標 (global) で置く
         self.osd_label.move(self.video.mapToGlobal(QPoint(16, 16)))
 
+    def _set_status(self, text):
+        # 状態表示。時間では消さず、正常に再生が始まったら
+        # _state_changed で消す (2026-12-18 TDF決定)
+        self.status_label.setText(text)
+
     def toggle_play(self):
         # 再生ボタン・画面クリック・スペースキー共通。
         # 未読込・中止後は動かさない
@@ -2136,7 +2195,7 @@ class MainWindow(mc.FamilyMainWindow):
         self._last_position = 0
         self._clear_resume()
         self._update_time_label(0, self.player.duration())
-        self.status_label.setText("停止しました。")
+        self._set_status("停止しました。")
 
     # --- A-Bリピート ---
 
@@ -2183,7 +2242,8 @@ class MainWindow(mc.FamilyMainWindow):
         #   アクティブ化の通知がクリックより先に届くため
         app = QApplication.instance()
         osd_active = app is not None \
-            and app.activeWindow() is self.osd_label
+            and app.activeWindow() in (self.osd_label,
+                                   self.controls_panel)
         if (not self.isActiveWindow() and not osd_active) or (
                 not osd_active
                 and self._activated_ms is not None
@@ -2219,14 +2279,30 @@ class MainWindow(mc.FamilyMainWindow):
             self._enter_fullscreen()
 
     def _enter_fullscreen(self):
+        self._normal_geometry = self.geometry()
         self._fullscreen = True
         self.menuBar().hide()
         self.top_spacer.hide()
         self.file_label.hide()
         self.status_label.hide()
-        # コントロールをレイアウトから外して映像の下に重ねる
+        # コントロールをレイアウトから外し、別窓にして映像の
+        # 下に重ねる。同じ窓の子部品のままだと、Windowsでは
+        # 映像描画面が前面に強制され raise_() してもパネルが
+        # 映像の後ろに隠れる (OSDで実証済み。2026-12-18
+        # TDF指摘「全画面パネルがまだ出ない」)
         self._root_layout.removeWidget(self.controls_panel)
-        self.controls_panel.setParent(self._central)
+        # フォーカスを持ったまま親を変えると落ちる環境がある
+        focus = QApplication.instance().focusWidget()
+        if focus is not None and focus.window() is self:
+            focus.clearFocus()
+        self.controls_panel.hide()
+        self.controls_panel.setParent(
+            self,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint)
+        self.controls_panel.setAttribute(
+            Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.controls_panel.setStyleSheet(
             "background: rgba(30, 30, 30, 200);")
         self.showFullScreen()
@@ -2242,6 +2318,9 @@ class MainWindow(mc.FamilyMainWindow):
 
     def _exit_fullscreen(self):
         self._fullscreen = False
+        # パネル別窓からメイン画面へ戻るアクティブ化は、
+        # アクティブ化クリック判定の対象にしない
+        self._panel_return = True
         self._hide_timer.stop()
         self._cursor_timer.stop()
         self.showNormal()
@@ -2252,7 +2331,18 @@ class MainWindow(mc.FamilyMainWindow):
         # コントロールを元の場所 (映像の下) へ戻す
         self.controls_panel.setStyleSheet(
             "background: #14171c; color: #d7dde6;")
+        focus = QApplication.instance().focusWidget()
+        if focus is not None:
+            focus.clearFocus()
+        self.controls_panel.hide()
+        self.controls_panel.setParent(self._central,
+                                      Qt.WindowType.Widget)
         self.controls_panel.show()
+        # 別窓化したパネルに引っ張られて通常画面の大きさが
+        # 変わらないよう、全画面に入る前の大きさへ戻す
+        if getattr(self, "_normal_geometry", None) is not None:
+            self.setGeometry(self._normal_geometry)
+        self.activateWindow()
         index = self._root_layout.indexOf(self.status_label)
         self._root_layout.insertWidget(index, self.controls_panel)
 
@@ -2262,8 +2352,11 @@ class MainWindow(mc.FamilyMainWindow):
             return
         width = self._central.width()
         height = self.controls_panel.sizeHint().height()
+        # 別窓なので画面座標で置く
+        top_left = self._central.mapToGlobal(
+            QPoint(0, self._central.height() - height))
         self.controls_panel.setGeometry(
-            0, self._central.height() - height, width, height)
+            top_left.x(), top_left.y(), width, height)
         self.controls_panel.raise_()
 
     def _show_controls(self):
@@ -2418,6 +2511,10 @@ class MainWindow(mc.FamilyMainWindow):
         # 再生中は一時停止の印、それ以外は三角
         self.play_btn.set_playing(
             state == QMediaPlayer.PlaybackState.PlayingState)
+        # 正常に再生が始まったら状態表示を消す
+        # (停止・終了・エラーとも。2026-12-18 TDF決定)
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.status_label.setText("")
 
     def _duration_changed(self, duration):
         self._update_time_label(self.player.position(), duration)
@@ -2441,7 +2538,8 @@ class MainWindow(mc.FamilyMainWindow):
                 int(position * 1000 / duration))
         self._update_time_label(position, duration)
         # 続き位置は5秒進むごとに覚える (急な終了への備え)
-        if playing and position - self._last_saved_position >= 5000:
+        if playing and self._pending_resume_ms is None and \
+                position - self._last_saved_position >= 5000:
             self._save_resume()
 
     def _update_time_label(self, position, duration):
@@ -2519,7 +2617,7 @@ class MainWindow(mc.FamilyMainWindow):
             text += "\n" + message
         if self._input_path:
             text += "\n" + self._input_path
-        self.status_label.setText("再生できませんでした。")
+        self._set_status("再生できませんでした。")
         QMessageBox.warning(self, APP_NAME, text)
 
     def changeEvent(self, event):
@@ -2535,9 +2633,11 @@ class MainWindow(mc.FamilyMainWindow):
                 # OSDに奪われてすぐ戻ってきた場合は対象外。
                 # 時間が経っていれば、他所から戻ってきた
                 # ものとしてアクティブ化時刻を記録する
-                osd_return = self._deactivated_by_osd_ms \
-                    is not None and now \
-                    - self._deactivated_by_osd_ms < 300
+                osd_return = (self._deactivated_by_osd_ms
+                              is not None and now
+                              - self._deactivated_by_osd_ms < 300) \
+                    or getattr(self, "_panel_return", False)
+                self._panel_return = False
                 if self._ever_active and not self._is_active \
                         and not osd_return:
                     self._activated_ms = now
@@ -2548,7 +2648,8 @@ class MainWindow(mc.FamilyMainWindow):
                 self._is_active = False
                 app = QApplication.instance()
                 if app is not None and hasattr(self, "osd_label") \
-                        and app.activeWindow() is self.osd_label:
+                        and app.activeWindow() in (self.osd_label,
+                        getattr(self, "controls_panel", None)):
                     import time
                     self._deactivated_by_osd_ms = int(
                         time.monotonic() * 1000)
@@ -2557,10 +2658,13 @@ class MainWindow(mc.FamilyMainWindow):
                 and self.isMinimized() \
                 and hasattr(self, "osd_label"):
             self.osd_label.hide()
+            if hasattr(self, "controls_panel"):
+                self.controls_panel.hide()
 
     def closeEvent(self, event):
         # 続き位置を覚えてから閉じる (見終わり・停止の直後は除く)
         self.osd_label.hide()
+        self.controls_panel.hide()
         self._save_resume()
         if self._fullscreen:
             self._exit_fullscreen()

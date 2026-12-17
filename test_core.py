@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.10 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.11 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -126,7 +126,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.10")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.11")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
@@ -375,16 +375,18 @@ window.player.pause()
 # 続き再生: 位置を覚えて開き直すとそこから
 window.set_input(VIDEO)
 wait_for(lambda: window.player.duration() > 0 and not window._loading)
-window.player.setPosition(4000)
+window.player.setPosition(6000)
 window._save_resume()
 saved = tvp.resume_lookup(tvp.STORE.get("resume_positions"), VIDEO)
-check("続き位置を覚える", saved is not None and saved >= 3500, True)
+check("続き位置を覚える", saved is not None and saved >= 5500, True)
 window.set_input(VIDEO2)
 wait_for(lambda: window.player.duration() > 0 and not window._loading)
 window.set_input(VIDEO)
-resumed = wait_for(
-    lambda: not window._loading and window.player.position() >= 3000)
-check("続き位置から再生", resumed, True)
+wait_for(lambda: not window._loading)
+# 頭から再生しても届かない位置にいることで判定する
+# (旧テストは3000ms判定で、頭からでも3秒で合格していた)
+resumed = wait_for(lambda: window.player.position() >= 5500, 2.0)
+check("続き位置から再生 (切替経路)", resumed, True)
 
 # 停止で頭に戻り、続き位置が消える
 window.stop_playback()
@@ -436,6 +438,10 @@ check("動いていない移動では出ない",
 # 実際に動かすと出る
 send_mouse_move(QCursor.pos() + QPoint(40, 40))
 check("マウス移動で表示", window.controls_panel.isVisible(), True)
+check("全画面パネルは別窓・最前面",
+      window.controls_panel.isWindow()
+      and bool(window.controls_panel.windowFlags()
+               & Qt.WindowType.WindowStaysOnTopHint), True)
 # 止まって3秒で消える (実時間で確認)
 hidden = wait_for(lambda: not window.controls_panel.isVisible(), 5.0)
 check("止まって3秒で消える", hidden, True)
