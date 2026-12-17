@@ -1,4 +1,4 @@
-# TVP v0.1.7 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.8 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -23,7 +23,7 @@ mc.apply_base_palette(app)
 window = tvp.MainWindow()
 # 動画が無い起動時は最小幅で出す (2026-12-17 TDF決定)
 check("動画なし起動は最小幅",
-      (window.width(), window.height()), (480, 560))
+      (window.width(), window.height()), (480, 516))
 window.resize(1180, 760)
 window.show(); window.activateWindow(); app.processEvents()
 window.audio.setVolume(0)
@@ -37,17 +37,17 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.7")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.8")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
-check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ：1.0x ▼")
+check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
 menus = {a.text(): [x.text() for x in a.menu().actions()] for a in window.menuBar().actions() if a.menu()}
 check("メニュー構成", list(menus), ["ファイル", "表示", "設定"])
 check("表示メニューは情報のみ(字幕なし)", menus["表示"], ["情報"])
 btn_texts = [b.text() for b in window.findChildren(QPushButton)]
 check("字幕ボタンなし", any("字幕" in t for t in btn_texts), False)
 check("再生列の並び", [b.text() for b in window.transport_btns],
-      ["◀ 5S","◀ 1S","◀ 1F","","1F ▶","1S ▶","5S ▶","■ 停止","ピッチ：1.0x ▼","A","B","解除"])
+      ["◀ 5S","◀ 1S","◀ 1F","","1F ▶","1S ▶","5S ▶","■ 停止","ピッチ1.0x","A","B","解除"])
 check("設定ボタンなし", "設定" in btn_texts, False)
 check("設定はメニューから", menus["設定"], ["設定を開く", "バージョン情報"])
 
@@ -254,7 +254,7 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.7 レイアウト (案Pを数値で照合) ---
+# --- v0.1.8 レイアウト (案Z3を数値で照合) ---
 check("再生ボタンは文字なし", window.play_btn.text(), "")
 # 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
 _playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -276,61 +276,55 @@ def _close_settings():
 _QTimer.singleShot(300, _close_settings)
 _settings_action.trigger(); app.processEvents()
 check("設定メニューで設定画面が開く", _settings_opened, [True])
-# 全画面ボタンがあって、動画なしでも押せる
-check("全画面ボタン", window.fullscreen_btn.text(), "全画面")
-check("全画面ボタン有効", window.fullscreen_btn.isEnabled(), True)
+# 全画面ボタンは無い (案Z3)。全画面はダブルクリック・
+# F11・Alt+Enter、戻るのはダブルクリック・Esc等
+check("全画面ボタンなし", hasattr(window, "fullscreen_btn"), False)
 # 再生ボタンは横一列に合う丸 (52x52)、緑の丸に三角/一時停止印
 check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (52, 52))
 def center(w):
     p = w.mapTo(window, w.rect().center())
     return p.x(), p.y()
 px, py = center(window.play_btn)
-# 案P: 上段 ◀5S ◀1S 全画面 1S▶ 5S▶、中段 ◀1F 再生 1F▶、
-# 再生の真下に停止。再生中心からの差を照合する
+# 案Z3: 上段 ◀5S ◀1S 再生 1S▶ 5S▶、2段目 ◀1F 停止 1F▶、
+# 下段ピッチ・A・B・解除。再生中心からの差を照合する
 for name, btn, want in [
-    ("5S戻しの位置", window.back5_btn, (-154, -49)),
-    ("1S戻しの位置", window.back1_btn, (-82, -49)),
-    ("全画面の位置 (再生の真上)", window.fullscreen_btn, (0, -49)),
-    ("1S送りの位置", window.fwd1_btn, (82, -49)),
-    ("5S送りの位置", window.fwd5_btn, (154, -49)),
-    ("1F戻しの位置", window.frame_back_btn, (-66, 0)),
-    ("1F送りの位置", window.frame_fwd_btn, (66, 0)),
-    ("停止の位置 (再生の真下)", window.stop_btn, (0, 49)),
+    ("5S戻しの位置", window.back5_btn, (-154, 0)),
+    ("1S戻しの位置", window.back1_btn, (-82, 0)),
+    ("1S送りの位置", window.fwd1_btn, (82, 0)),
+    ("5S送りの位置", window.fwd5_btn, (154, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-82, 51)),
+    ("停止の位置", window.stop_btn, (0, 51)),
+    ("1F送りの位置", window.frame_fwd_btn, (82, 51)),
+    ("ピッチの位置", window.rate_btn, (-78, 102)),
 ]:
     cx, cy = center(btn)
     check(name, (cx - px, cy - py), want)
 for name, btn, want in [
     ("送りボタン大きさ", window.back5_btn, (64, 38)),
-    ("全画面ボタン大きさ", window.fullscreen_btn, (84, 38)),
     ("停止ボタン大きさ", window.stop_btn, (84, 38)),
-    ("ピッチボタン大きさ", window.rate_btn, (152, 36)),
+    ("ピッチボタン大きさ", window.rate_btn, (104, 36)),
     ("Aボタン大きさ", window.ab_a_btn, (40, 36)),
     ("Bボタン大きさ", window.ab_b_btn, (40, 36)),
     ("解除ボタン大きさ", window.ab_clear_btn, (52, 36)),
-    ("音量バー大きさ", window.volume_slider, (24, 36)),
+    ("音量バー大きさ", window.volume_slider, (24, 71)),
 ]:
     check(name, (btn.width(), btn.height()), want)
-# 下段1列: 音量ラベル、音量 (縦バー)、ピッチ、A、B、解除
-# が同じ段で左から順。その下中央にA-B時間表示
-_bottom = [window.volume_label, window.volume_slider,
-           window.rate_btn, window.ab_a_btn, window.ab_b_btn,
-           window.ab_clear_btn]
-check("下段1列は同じ段で左から順",
-      len({center(b)[1] for b in _bottom}) == 1
-      and [center(b)[0] for b in _bottom]
-      == sorted(center(b)[0] for b in _bottom), True)
+check("ピッチ表示に▼なし", "▼" in window.rate_btn.text(), False)
+check("Vol.表示", window.volume_label.text(), "Vol.")
 check("音量バーは縦", window.volume_slider.orientation(),
       Qt.Orientation.Vertical)
-check("下段は停止の下",
-      center(window.volume_slider)[1] > center(window.stop_btn)[1],
-      True)
-check("A-B時間は下段の下・中央",
+check("Vol.上端=停止上端",
+      window.volume_label.mapTo(window, window.volume_label.rect().topLeft()).y()
+      == window.stop_btn.mapTo(window, window.stop_btn.rect().topLeft()).y(), True)
+check("バー下端=解除下端",
+      window.volume_slider.mapTo(window, window.volume_slider.rect().bottomLeft()).y()
+      == window.ab_clear_btn.mapTo(window, window.ab_clear_btn.rect().bottomLeft()).y(), True)
+check("A-B時間は下段の下・同じ中心",
       center(window.ab_label)[1] > center(window.ab_a_btn)[1]
       and center(window.ab_label)[0] == px, True)
 # ボタンの文字が縦中央にある (字形の実寸で測る)
 for _name, _btn in [("送り", window.back5_btn),
                     ("停止", window.stop_btn),
-                    ("全画面", window.fullscreen_btn),
                     ("ピッチ", window.rate_btn),
                     ("A", window.ab_a_btn),
                     ("解除", window.ab_clear_btn)]:
@@ -345,12 +339,12 @@ for _name, _btn in [("送り", window.back5_btn),
           abs(_offset) <= 1.5, True)
     _btn.setEnabled(_was_enabled)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (480, 560))
+                      window.minimumSize().height()), (480, 516))
 # 狭くしてもボタンが重ならない (最小サイズ)
-window.resize(480, 560)
+window.resize(480, 516)
 app.processEvents()
 rects = []
-for b in window.transport_btns + [window.fullscreen_btn,
+for b in window.transport_btns + [
                                   window.volume_slider,
                                   window.volume_label, window.ab_label]:
     r = b.geometry()
@@ -366,17 +360,17 @@ for i in range(len(rects)):
 check("最小サイズで重なりなし", overlap, [])
 window.resize(1180, 760)
 app.processEvents()
-# 全画面ボタンで入って、全画面中もボタンで抜けられる
-window.fullscreen_btn.click()
+# F11で全画面に入って、Escで抜けられる (ボタンは無い)
+QTest.keyClick(window, Qt.Key.Key_F11)
 app.processEvents()
-check("全画面ボタンで全画面", window._fullscreen, True)
+check("F11で全画面", window._fullscreen, True)
 check("全画面入直後は非表示", window.controls_panel.isVisible(), False)
 window._show_controls()
 app.processEvents()
 check("全画面コントロール表示", window.controls_panel.isVisible(), True)
-window.fullscreen_btn.click()
+QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
-check("全画面ボタンで抜ける", window._fullscreen, False)
+check("Escで全画面を抜ける", window._fullscreen, False)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

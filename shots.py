@@ -113,6 +113,13 @@ app.processEvents()
 dlg.grab().save(os.path.join(BASE, "shots", "04-settings.png"))
 dlg.close()
 
+# 最小幅480pxの通常画面 (案Z3照合用)
+window.resize(480, 516)
+app.processEvents()
+time.sleep(0.3)
+app.processEvents()
+grab_with_osd().save(os.path.join(BASE, "shots", "06-narrow.png"))
+
 window.close()
 print("shots/01-main.png, shots/02-info.png, "
       "shots/03-fullscreen.png, shots/04-settings.png, "

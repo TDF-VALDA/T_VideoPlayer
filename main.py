@@ -96,7 +96,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 BUILD_DATE = "2026-12-17"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -868,7 +868,7 @@ def loading_status_text(path):
 
 
 def optimal_window_size(video_w, video_h, avail_w, avail_h,
-                        chrome_h, min_w=480, min_h=560):
+                        chrome_h, min_w=480, min_h=516):
     """動画を開いた時のウィンドウの最適サイズを決める。
 
     決め方 (2026-12-17 TDF決定): 動画は原寸を基本にし、
@@ -1219,6 +1219,63 @@ VOLUME_SLIDER_STYLE = (
 # メイン画面 (映像がウィンドウいっぱい、下に再生まわり)
 # ----------------------------------------------------------------------
 
+
+class ControlsArea(QWidget):
+    """再生まわりと下段を案Z3の絵の座標通りに置く場所。
+
+    2026-12-17 TDF決定 (layout_z3.png)。相対位置は絵の
+    通りで、全体は窓の中心から左へ8px寄せる。幅が
+    変わっても相対位置は変えず、中心だけ追随する。
+    高さは186px固定 (上段52+隙間6+2段目38+隙間14+
+    下段36+A-B時間30+下余白10)。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(186)
+        self._widgets = {}
+
+    def set_widgets(self, **widgets):
+        self._widgets = widgets
+        for widget in widgets.values():
+            widget.setParent(self)
+        self._place()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place()
+
+    def _place(self):
+        if not self._widgets:
+            return
+        w = self._widgets
+        cx = self.width() // 2 - 8
+        x0 = cx - 186
+        # 上段: ◀5S ◀1S 再生 1S▶ 5S▶
+        w["back5"].move(x0, 7)
+        w["back1"].move(x0 + 72, 7)
+        w["play"].move(cx - 26, 0)
+        w["fwd1"].move(cx + 50, 7)
+        w["fwd5"].move(cx + 122, 7)
+        # 2段目: ◀1F 停止 1F▶
+        w["frame_back"].move(cx - 114, 58)
+        w["stop"].move(cx - 42, 58)
+        w["frame_fwd"].move(cx + 50, 58)
+        # 下段: ピッチ A B 解除 (2段目と同じ中心)
+        rx = cx - 130
+        w["rate"].move(rx, 110)
+        w["ab_a"].move(rx + 112, 110)
+        w["ab_b"].move(rx + 160, 110)
+        w["ab_clear"].move(rx + 208, 110)
+        # Vol. と音量縦バーは解除の右。Vol.の上端は
+        # 停止ボタンの上端、バーの下端は解除ボタンの下端
+        vol_cx = cx + 160
+        w["volume_label"].setGeometry(vol_cx - 18, 58, 36, 17)
+        w["volume_slider"].setGeometry(vol_cx - 12, 75, 24, 71)
+        # A-B時間は下段の下、同じ中心に緑で
+        w["ab_label"].setGeometry(rx, 146, 260, 30)
+
+
 class MainWindow(mc.FamilyMainWindow):
     def __init__(self):
         # FamilyMainWindow が前回の大きさと位置を戻す
@@ -1227,12 +1284,12 @@ class MainWindow(mc.FamilyMainWindow):
         # 動画が無い起動時は最小幅で出す (2026-12-17
         # TDF決定)。位置は前回のまま、大きさだけ最小にする。
         # 動画を開いたら、その動画の最適サイズに拡大する
-        self.resize(480, 560)
-        # レイアウトが崩れない最小の大きさ。横は案Pの送り2段
+        self.resize(480, 516)
+        # レイアウトが崩れない最小の大きさ。横は案Z3の送り2段
         # が収まる幅で、画面右1/4ぐらいに置ける 480px まで
         # 小さくできる (2026-12-17 TDF決定)。縦は操作部分
-        # (送り2段+停止+下段1列) が収まる高さ
-        self.setMinimumSize(480, 560)
+        # (送り2段+下段) が収まる高さ
+        self.setMinimumSize(480, 516)
         # ドロップはメイン画面で受け付け、位置が黒い再生画面の
         # 範囲内の時だけ受理する (HVE と同じ形)
         self.setAcceptDrops(True)
@@ -1417,8 +1474,8 @@ class MainWindow(mc.FamilyMainWindow):
         self.seek_slider.sliderReleased.connect(self._seek_finished)
         panel_layout.addWidget(self.seek_slider)
 
-        # レイアウトは案P (2026-12-17 TDF決定)。
-        # 送り2段+再生の上下に全画面・停止、下段1列。
+        # レイアウトは案Z3 (2026-12-17 TDF決定)。
+        # 送り2段 (再生は上段、停止は2段目)、下段1列。
         # ボタン全体は v0.1.6 で小さくした (TDF決定)
         self.back5_btn = ControlButton("◀ 5S")
         self.back5_btn.clicked.connect(lambda: self.step_seconds(-5000))
@@ -1428,18 +1485,15 @@ class MainWindow(mc.FamilyMainWindow):
         self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
         self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self.toggle_play)
-        # 全画面ボタン (2026-12-16 TDF決定)。再生の真上、
-        # 停止と対の位置。動画を開いていなくても押せる。
-        # 全画面中も押せて抜けられる
-        self.fullscreen_btn = ControlButton("全画面")
-        self.fullscreen_btn.setToolTip("全画面表示の切り替え")
-        self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
+        # 全画面ボタンは置かない (2026-12-17 TDF決定、案Z3)。
+        # 全画面はダブルクリック・F11・Alt+Enter、戻るのは
+        # ダブルクリック・Esc・F11・Alt+Enter
         # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
         self.stop_btn = ControlButton("■ 停止")
         self.stop_btn.clicked.connect(self.stop_playback)
         # ピッチボタンは下段1列の2番目。
-        # 表記は「ピッチ：1.0x ▼」形式 (2026-12-16 TDF決定)
-        self.rate_btn = ControlButton("ピッチ：1.0x ▼")
+        # 表記は絵の通り「ピッチ1.0x」形式 (2026-12-17 案Z3、▼なし)
+        self.rate_btn = ControlButton("ピッチ1.0x")
         self.rate_btn.setToolTip("再生速度")
         self.rate_menu = QMenu(self.rate_btn)
         self.rate_actions = {}
@@ -1476,70 +1530,53 @@ class MainWindow(mc.FamilyMainWindow):
         ]
         for btn in self.transport_btns:
             btn.setEnabled(False)
-        # 大きさ (v0.1.6 で全体を小さくし、v0.1.7 案Pで
-        # ピッチとA・B・解除の余白を詰めた)。送り 64x38、
-        # 停止・全画面 84x38、再生 52、ピッチ 152x36
-        # (案Pの140px程度。Windowsの文字幅でも
-        # 「ピッチ：0.25x ▼」が切れないよう少し広め)、
-        # A・B 40x36、解除 52x36
+        # 大きさは案Z3の絵の通り。送り 64x38、停止 84x38、
+        # 再生 52、ピッチ 104x36、A・B 40x36、解除 52x36
         for btn in (self.back5_btn, self.back1_btn,
                     self.frame_back_btn, self.frame_fwd_btn,
                     self.fwd1_btn, self.fwd5_btn):
             btn.setFixedSize(64, 38)
-        self.fullscreen_btn.setFixedSize(84, 38)
         self.stop_btn.setFixedSize(84, 38)
-        self.rate_btn.setFixedSize(152, 36)
+        self.rate_btn.setFixedSize(104, 36)
         self.ab_a_btn.setFixedSize(40, 36)
         self.ab_b_btn.setFixedSize(40, 36)
         self.ab_clear_btn.setFixedSize(52, 36)
 
-        # 配置は案P (2026-12-17 TDF決定、layout_p.png):
-        # 送りボタン2段で横幅を縮め、画面右1/4に置ける形。
-        # 上段 ◀5S ◀1S 全画面 1S▶ 5S▶、中段 ◀1F 再生 1F▶、
-        # 再生の真下に停止、下段1列に音量 (縦バー)・ピッチ・
-        # A・B・解除、その下中央にA-B時間表示
+        # 配置は案Z3 (2026-12-17 TDF決定、layout_z3.png)。
+        # 上段 ◀5S ◀1S 再生 1S▶ 5S▶、2段目 ◀1F 停止 1F▶、
+        # 下段にピッチ・A・B・解除、解除の右にVol.と音量
+        # 縦バー、その下中央にA-B時間表示。全体は左へ8px
         self.time_label = QLabel("0:00.000 / 0:00")
         panel_layout.addWidget(self.time_label)
-
-        def centered_row(widgets, spacing=8):
-            row = QHBoxLayout()
-            row.setSpacing(spacing)
-            row.addStretch()
-            for widget in widgets:
-                row.addWidget(
-                    widget, 0, Qt.AlignmentFlag.AlignVCenter)
-            row.addStretch()
-            return row
-
-        panel_layout.addLayout(centered_row([
-            self.back5_btn, self.back1_btn, self.fullscreen_btn,
-            self.fwd1_btn, self.fwd5_btn]))
-        panel_layout.addLayout(centered_row([
-            self.frame_back_btn, self.play_btn,
-            self.frame_fwd_btn]))
-        panel_layout.addLayout(centered_row([self.stop_btn]))
-
-        # 下段1列: 音量 (縦バー)、ピッチ、A、B、解除。
-        # A・B・解除の間の無駄なスペースは詰める
-        self.volume_label = QLabel("音量")
+        self.volume_label = QLabel("Vol.")
+        self.volume_label.setAlignment(
+            Qt.AlignmentFlag.AlignHCenter
+            | Qt.AlignmentFlag.AlignTop)
+        # 絵のVol.はボタン文字より小さい。ピリオドまで
+        # バーに隠れず見える大きさにする
+        self.volume_label.setStyleSheet("font-size: 11pt;")
         self.volume_slider = QSlider(Qt.Orientation.Vertical)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(max(0, min(100, volume)))
-        self.volume_slider.setFixedSize(24, 36)
         self.volume_slider.setStyleSheet(VOLUME_SLIDER_STYLE)
         self.volume_slider.valueChanged.connect(self._volume_changed)
-        panel_layout.addLayout(centered_row([
-            self.volume_label, self.volume_slider, self.rate_btn,
-            self.ab_a_btn, self.ab_b_btn, self.ab_clear_btn],
-            spacing=6))
-        # A・Bの時刻は下段1列の下、中央に緑で出す (案P)
         self.ab_label = QLabel("")
         self.ab_label.setAlignment(
             Qt.AlignmentFlag.AlignHCenter
             | Qt.AlignmentFlag.AlignVCenter)
-        self.ab_label.setFixedHeight(24)
         self.ab_label.setStyleSheet("color: #96e6af;")
-        panel_layout.addWidget(self.ab_label)
+        self.controls_area = ControlsArea()
+        self.controls_area.set_widgets(
+            back5=self.back5_btn, back1=self.back1_btn,
+            play=self.play_btn, fwd1=self.fwd1_btn,
+            fwd5=self.fwd5_btn, frame_back=self.frame_back_btn,
+            stop=self.stop_btn, frame_fwd=self.frame_fwd_btn,
+            rate=self.rate_btn, ab_a=self.ab_a_btn,
+            ab_b=self.ab_b_btn, ab_clear=self.ab_clear_btn,
+            volume_label=self.volume_label,
+            volume_slider=self.volume_slider,
+            ab_label=self.ab_label)
+        panel_layout.addWidget(self.controls_area)
         root.addWidget(self.controls_panel)
         # 全画面でコントロール上をマウスが動いた分も拾う
         # (ボタン等の子部品に吸われると、動かしているのに
@@ -2345,7 +2382,7 @@ class MainWindow(mc.FamilyMainWindow):
             return
         self.playback_rate = rate
         self.player.setPlaybackRate(rate)
-        self.rate_btn.setText("ピッチ：" + format_playback_rate(rate) + " ▼")
+        self.rate_btn.setText("ピッチ" + format_playback_rate(rate))
         for r, action in self.rate_actions.items():
             action.setChecked(r == rate)
         # 速度の表示は「ピッチ：1.5x」の形 (2026-12-16 TDF指定)

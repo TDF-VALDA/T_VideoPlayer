@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.7 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.8 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -87,7 +87,7 @@ check("最適サイズ: 原寸が収まる",
 check("最適サイズ: 大きい動画は画面に収まるまで縮める",
       tvp.optimal_window_size(3840, 2160, 1920, 1040, 380),
       (1173, 1040))
-check("最適サイズ: 小さい動画は最小幅・最小高さ",
+check("最適サイズ: 小さい動画は最小幅・原寸+chrome",
       tvp.optimal_window_size(320, 180, 1920, 1040, 380),
       (480, 560))
 check("最適サイズ: 横長でも高さが収まる",
@@ -112,67 +112,63 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.7")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.8")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
-       "■ 停止", "ピッチ：1.0x ▼", "A", "B", "解除"])
+       "■ 停止", "ピッチ1.0x", "A", "B", "解除"])
 menus = [a.text() for a in window.menuBar().actions()]
 check("menus", menus, ["ファイル", "表示", "設定"])
 check("play disabled at start", window.play_btn.isEnabled(), False)
 
-# v0.1.7 案Pレイアウト: 送り2段 (上段 ◀5S ◀1S 全画面
-# 1S▶ 5S▶、中段 ◀1F 再生 1F▶)、再生の下に停止、
-# 下段1列に音量 (縦バー)・ピッチ・A・B・解除、
-# その下にA-B時間。最小幅480px (画面右1/4置き)
+# v0.1.8 案Z3レイアウト: 上段 ◀5S ◀1S 再生 1S▶ 5S▶、
+# 2段目 ◀1F 停止 1F▶、下段ピッチ・A・B・解除、解除の右に
+# Vol.と音量縦バー、その下中央にA-B時間。全画面ボタンなし。
+# 最小幅480px (画面右1/4置き)
 def _center(widget):
     point = widget.mapTo(window, widget.rect().center())
     return point.x(), point.y()
 
 
-_top = [window.back5_btn, window.back1_btn,
-        window.fullscreen_btn, window.fwd1_btn, window.fwd5_btn]
-check("上段は同じ高さで左から順",
-      len({_center(b)[1] for b in _top}) == 1
-      and [_center(b)[0] for b in _top]
-      == sorted(_center(b)[0] for b in _top), True)
-check("全画面は再生の真上",
-      (_center(window.fullscreen_btn)[0] == _center(window.play_btn)[0]
-       and _center(window.fullscreen_btn)[1]
-       < _center(window.play_btn)[1]), True)
-check("停止は再生の真下",
-      (_center(window.stop_btn)[0] == _center(window.play_btn)[0]
-       and _center(window.stop_btn)[1]
-       > _center(window.play_btn)[1]), True)
-check("1Fは再生の左右・同じ高さ",
-      (_center(window.frame_back_btn)[1]
-       == _center(window.play_btn)[1]
-       == _center(window.frame_fwd_btn)[1]
-       and _center(window.frame_back_btn)[0]
-       < _center(window.play_btn)[0]
-       < _center(window.frame_fwd_btn)[0]), True)
+check("全画面ボタンなし", hasattr(window, "fullscreen_btn"), False)
+_px, _py = _center(window.play_btn)
+for _name, _btn, _want in [
+    ("5S戻しの位置", window.back5_btn, (-154, 0)),
+    ("1S戻しの位置", window.back1_btn, (-82, 0)),
+    ("1S送りの位置", window.fwd1_btn, (82, 0)),
+    ("5S送りの位置", window.fwd5_btn, (154, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-82, 51)),
+    ("停止の位置", window.stop_btn, (0, 51)),
+    ("1F送りの位置", window.frame_fwd_btn, (82, 51)),
+    ("ピッチの位置", window.rate_btn, (-78, 102)),
+]:
+    _cx, _cy = _center(_btn)
+    check(_name, (_cx - _px, _cy - _py), _want)
 check("再生ボタンは52pxの丸",
       (window.play_btn.width(), window.play_btn.height()), (52, 52))
-_bottom = [window.volume_label, window.volume_slider,
-           window.rate_btn, window.ab_a_btn, window.ab_b_btn,
-           window.ab_clear_btn]
-check("下段1列は同じ高さで左から順",
-      len({_center(b)[1] for b in _bottom}) == 1
-      and [_center(b)[0] for b in _bottom]
-      == sorted(_center(b)[0] for b in _bottom), True)
-check("音量バーは縦",
-      window.volume_slider.orientation(),
-      Qt.Orientation.Vertical)
-check("A-B時間は下段の下",
-      _center(window.ab_label)[1] > _center(window.ab_a_btn)[1],
+check("ピッチボタン大きさ・▼なし",
+      (window.rate_btn.width(), window.rate_btn.height(),
+       "▼" in window.rate_btn.text()), (104, 36, False))
+check("Vol.表示", window.volume_label.text(), "Vol.")
+check("音量バーは縦・高さ71",
+      (window.volume_slider.orientation(),
+       window.volume_slider.height()),
+      (Qt.Orientation.Vertical, 71))
+check("Vol.上端=停止上端・バー下端=解除下端",
+      (window.volume_label.mapTo(window, window.volume_label.rect().topLeft()).y()
+       == window.stop_btn.mapTo(window, window.stop_btn.rect().topLeft()).y()
+       and window.volume_slider.mapTo(window, window.volume_slider.rect().bottomLeft()).y()
+       == window.ab_clear_btn.mapTo(window, window.ab_clear_btn.rect().bottomLeft()).y()),
       True)
+check("A-B時間は下段の下・同じ中心",
+      _center(window.ab_label)[1] > _center(window.ab_a_btn)[1]
+      and _center(window.ab_label)[0] == _px, True)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (480, 560))
-window.resize(480, 560)
+                      window.minimumSize().height()), (480, 516))
+window.resize(480, 516)
 app.processEvents()
 _rects = []
-for _b in window.transport_btns + [window.fullscreen_btn,
-                                   window.volume_slider,
+for _b in window.transport_btns + [window.volume_slider,
                                    window.volume_label,
                                    window.ab_label]:
     _tl = _b.mapTo(window, _b.rect().topLeft())
@@ -249,14 +245,14 @@ def settings_dialog_open():
 
 
 # 設定ボタンは絵に無いので置いていない (v0.1.4)。
-# 代わりに全画面ボタンにフォーカスがある状態で確かめる
+# 代わりに停止ボタンにフォーカスがある状態で確かめる
 check("設定ボタンなし", any(
     b.text() == "設定"
     for b in window.findChildren(_QPushButton)), False)
-window.fullscreen_btn.setFocus()
+window.stop_btn.setFocus()
 app.processEvents()
 press_space_real()
-check("全画面ボタンfocusでスペース一時停止",
+check("停止ボタンfocusでスペース一時停止",
       window.player.playbackState(),
       QMediaPlayer.PlaybackState.PausedState)
 check("スペースで設定画面が開かない", settings_dialog_open(), False)
@@ -584,7 +580,7 @@ send_key_real(Qt.Key.Key_Period)
 check(".で1F進む", window.player.position(), 2033)
 send_key_real(Qt.Key.Key_Comma)
 check(",で1F戻る", window.player.position(), 2000)
-# v0.1.7: カーソルキーはフォーカス位置によらず
+# v0.1.8: カーソルキーはフォーカス位置によらず
 # 上下で音量 (5%刻み)、左右で早送り・戻し。
 # 音量バーにフォーカスが残っても左右で音量が動かない
 window.volume_slider.setValue(50)
@@ -638,7 +634,7 @@ check("音量0%で↓しても0%+OSD",
 window.volume_slider.setValue(50)
 window.player.setPosition(2000)
 settle()
-# v0.1.7: 動画を開いたら最適サイズに拡大する。
+# v0.1.8: 動画を開いたら最適サイズに拡大する。
 # 小さい動画 (320x180) は最小幅480のまま
 window.player.pause()
 window.move(5, 5)
@@ -650,7 +646,7 @@ wait_for(lambda: window.player.duration() > 0
 settle()
 window.player.pause()
 check("小さい動画は最小幅のまま",
-      (window.width(), window.height()), (480, 560))
+      (window.width(), window.height()), (480, 516))
 # 中くらいの動画 (640x360) は原寸+操作部分の高さ
 window.set_input("/tmp/tvp-test/silent-medium.mp4")
 wait_for(lambda: window.player.duration() > 0
@@ -798,9 +794,9 @@ check("一時停止ボタン実クリック+OSD",
 # 全画面中: コントロール表示 (実マウス移動) と ←→・スペース OSD
 window.player.setPosition(1000)
 settle()
-QTest.mouseClick(window.fullscreen_btn, Qt.MouseButton.LeftButton)
+send_key_real(Qt.Key.Key_F11)
 settle()
-check("全画面ボタン実クリックで全画面", window._fullscreen, True)
+check("F11で全画面", window._fullscreen, True)
 check("全画面入直後はコントロール非表示",
       window.controls_panel.isVisible(), False)
 check("全画面コントロールはネイティブ窓",
@@ -825,9 +821,9 @@ check("全画面でスペース再生+OSD",
       (QMediaPlayer.PlaybackState.PlayingState, "再生"))
 send_key_real(Qt.Key.Key_Space)
 window.player.pause()
-QTest.mouseClick(window.fullscreen_btn, Qt.MouseButton.LeftButton)
+send_key_real(Qt.Key.Key_Escape)
 settle()
-check("全画面ボタン実クリックで抜ける", window._fullscreen, False)
+check("Escで全画面を抜ける", window._fullscreen, False)
 
 window.close()
 app.processEvents()
