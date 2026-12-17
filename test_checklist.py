@@ -1,4 +1,4 @@
-# TVP v0.1.8 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.9 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -23,7 +23,7 @@ mc.apply_base_palette(app)
 window = tvp.MainWindow()
 # 動画が無い起動時は最小幅で出す (2026-12-17 TDF決定)
 check("動画なし起動は最小幅",
-      (window.width(), window.height()), (480, 516))
+      (window.width(), window.height()), (480, 495))
 window.resize(1180, 760)
 window.show(); window.activateWindow(); app.processEvents()
 window.audio.setVolume(0)
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.8")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.9")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -254,7 +254,7 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.8 レイアウト (案Z3を数値で照合) ---
+# --- v0.1.9 レイアウト (案Z3を数値で照合) ---
 check("再生ボタンは文字なし", window.play_btn.text(), "")
 # 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
 _playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -339,9 +339,9 @@ for _name, _btn in [("送り", window.back5_btn),
           abs(_offset) <= 1.5, True)
     _btn.setEnabled(_was_enabled)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (480, 516))
+                      window.minimumSize().height()), (480, 495))
 # 狭くしてもボタンが重ならない (最小サイズ)
-window.resize(480, 516)
+window.resize(480, 495)
 app.processEvents()
 rects = []
 for b in window.transport_btns + [

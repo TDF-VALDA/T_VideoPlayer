@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.7
+# T_VideoPlayer (TVP) v0.1.9
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -96,7 +96,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 BUILD_DATE = "2026-12-17"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -215,6 +215,9 @@ STORE = mc.Store(SETTINGS_PATH, {
     "last_input_dir": "",
     # 続き再生の位置 ([パス, ミリ秒] の並び。古い順)
     "resume_positions": [],
+    # 時間表示は現在時間か残り時間か (クリックで切替、
+    # 次回起動時も保持する。2026-12-17 TDF決定)
+    "time_remaining": False,
 })
 mc.bind_store(STORE)
 
@@ -275,6 +278,32 @@ def format_time_ms(ms):
     """現在時刻用。コマ送りが見えるようミリ秒まで出す (0:01.234)。"""
     ms = max(0, int(ms))
     return "%s.%03d" % (format_time(ms), ms % 1000)
+
+
+def format_time_hms(ms):
+    """ミリ秒を時分秒 0:00:00 の形にする。負の値は 0:00:00。"""
+    total = max(0, int(ms)) // 1000
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return "%d:%02d:%02d" % (hours, minutes, seconds)
+
+
+def time_display_text(position, duration, remaining):
+    """再生時間表示の文字 (2026-12-17 TDF決定)。
+
+    現在時間は「0:12:34 / 0:36:39」、残り時間は
+    「-0:24:05 / 0:36:39」。総再生時間は常に出す。
+    """
+    position = max(0, int(position))
+    duration = max(0, int(duration))
+    if remaining:
+        left = "-"
+        value = max(0, duration - position)
+    else:
+        left = ""
+        value = position
+    return "%s%s / %s" % (
+        left, format_time_hms(value), format_time_hms(duration))
 
 
 def video_error(path):
@@ -868,7 +897,7 @@ def loading_status_text(path):
 
 
 def optimal_window_size(video_w, video_h, avail_w, avail_h,
-                        chrome_h, min_w=480, min_h=516):
+                        chrome_h, min_w=480, min_h=495):
     """動画を開いた時のウィンドウの最適サイズを決める。
 
     決め方 (2026-12-17 TDF決定): 動画は原寸を基本にし、
@@ -984,6 +1013,36 @@ class DropVideoWidget(QVideoWidget):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+
+class TimeLabel(QLabel):
+    """再生時間表示。クリックで現在時間と残り時間を切り替える
+    (2026-12-17 TDF決定)。"""
+
+    def __init__(self, on_click):
+        super().__init__("")
+        self._on_click = on_click
+        self.setAlignment(
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("クリックで現在時間／残り時間を切り替え")
+
+    def sizeHint(self):
+        # 残り時間表示 (先頭に - が付く分) の幅で固定し、
+        # 切り替えのたびにシークバーの幅が跳ねないようにする
+        hint = super().sizeHint()
+        width = self.fontMetrics().horizontalAdvance(
+            "-0:00:00 / 0:00:00") + 4
+        hint.setWidth(max(hint.width(), width))
+        return hint
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_click()
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
 
 class SeekSlider(QSlider):
@@ -1284,12 +1343,12 @@ class MainWindow(mc.FamilyMainWindow):
         # 動画が無い起動時は最小幅で出す (2026-12-17
         # TDF決定)。位置は前回のまま、大きさだけ最小にする。
         # 動画を開いたら、その動画の最適サイズに拡大する
-        self.resize(480, 516)
+        self.resize(480, 495)
         # レイアウトが崩れない最小の大きさ。横は案Z3の送り2段
         # が収まる幅で、画面右1/4ぐらいに置ける 480px まで
         # 小さくできる (2026-12-17 TDF決定)。縦は操作部分
         # (送り2段+下段) が収まる高さ
-        self.setMinimumSize(480, 516)
+        self.setMinimumSize(480, 495)
         # ドロップはメイン画面で受け付け、位置が黒い再生画面の
         # 範囲内の時だけ受理する (HVE と同じ形)
         self.setAcceptDrops(True)
@@ -1308,6 +1367,8 @@ class MainWindow(mc.FamilyMainWindow):
         # A-Bリピート区間 (ミリ秒)。未設定は None
         self._ab_a = None
         self._ab_b = None
+        # 時間表示が残り時間かどうか (クリックで切替、保持する)
+        self._time_remaining = bool(STORE.get("time_remaining"))
         self._last_position = 0
         # 全画面とコントロールの出し入れ
         self._fullscreen = False
@@ -1472,7 +1533,17 @@ class MainWindow(mc.FamilyMainWindow):
         self.seek_slider.setStyleSheet(SEEK_SLIDER_STYLE)
         self.seek_slider.sliderPressed.connect(self._seek_started)
         self.seek_slider.sliderReleased.connect(self._seek_finished)
-        panel_layout.addWidget(self.seek_slider)
+        # 時間表示はシークバーの行の右端 (2026-12-17 TDF決定)。
+        # クリックで現在時間と残り時間を切り替える
+        self.time_label = TimeLabel(self._toggle_time_remaining)
+        self.time_label.setText(time_display_text(
+            0, 0, self._time_remaining))
+        seek_row = QHBoxLayout()
+        seek_row.setContentsMargins(0, 0, 0, 0)
+        seek_row.setSpacing(8)
+        seek_row.addWidget(self.seek_slider, 1)
+        seek_row.addWidget(self.time_label)
+        panel_layout.addLayout(seek_row)
 
         # レイアウトは案Z3 (2026-12-17 TDF決定)。
         # 送り2段 (再生は上段、停止は2段目)、下段1列。
@@ -1546,8 +1617,6 @@ class MainWindow(mc.FamilyMainWindow):
         # 上段 ◀5S ◀1S 再生 1S▶ 5S▶、2段目 ◀1F 停止 1F▶、
         # 下段にピッチ・A・B・解除、解除の右にVol.と音量
         # 縦バー、その下中央にA-B時間表示。全体は左へ8px
-        self.time_label = QLabel("0:00.000 / 0:00")
-        panel_layout.addWidget(self.time_label)
         self.volume_label = QLabel("Vol.")
         self.volume_label.setAlignment(
             Qt.AlignmentFlag.AlignHCenter
@@ -2359,8 +2428,16 @@ class MainWindow(mc.FamilyMainWindow):
             self._save_resume()
 
     def _update_time_label(self, position, duration):
-        self.time_label.setText(
-            "%s / %s" % (format_time_ms(position), format_time(duration)))
+        self.time_label.setText(time_display_text(
+            position, duration, self._time_remaining))
+
+    def _toggle_time_remaining(self):
+        """時間表示を現在時間と残り時間で切り替える。
+        状態は次回起動時も保持する (2026-12-17)。"""
+        self._time_remaining = not self._time_remaining
+        STORE.set("time_remaining", self._time_remaining)
+        self._update_time_label(
+            self.player.position(), self.player.duration())
 
     def _seek_started(self):
         self._seeking = True

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.8 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.9 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -78,6 +78,20 @@ check("一時停止中は戻らない",
 check("未設定では戻らない",
       tvp.ab_should_repeat(None, None, 0, 9999, True), False)
 
+# 時間表示 (2026-12-17 TDF決定): 時分秒、総再生時間は常に出す、
+# 残り時間は先頭に -
+check("時間表示: 現在時間",
+      tvp.time_display_text(754000, 2199000, False),
+      "0:12:34 / 0:36:39")
+check("時間表示: 残り時間",
+      tvp.time_display_text(754000, 2199000, True),
+      "-0:24:05 / 0:36:39")
+check("時間表示: 動画なし",
+      tvp.time_display_text(0, 0, False), "0:00:00 / 0:00:00")
+check("時間表示: 残りが負にならない",
+      tvp.time_display_text(5000, 3000, True),
+      "-0:00:00 / 0:00:03")
+
 # 動画を開いた時の最適サイズ (2026-12-17 TDF決定):
 # 原寸+操作部分、画面より大きい動画は比率を保って縮める、
 # 小さい動画は最小幅・最小高さが下限
@@ -112,7 +126,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.8")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.9")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
@@ -164,8 +178,8 @@ check("A-B時間は下段の下・同じ中心",
       _center(window.ab_label)[1] > _center(window.ab_a_btn)[1]
       and _center(window.ab_label)[0] == _px, True)
 check("最小サイズ", (window.minimumSize().width(),
-                      window.minimumSize().height()), (480, 516))
-window.resize(480, 516)
+                      window.minimumSize().height()), (480, 495))
+window.resize(480, 495)
 app.processEvents()
 _rects = []
 for _b in window.transport_btns + [window.volume_slider,
@@ -178,6 +192,23 @@ check("最小サイズで重なりなし",
       [(a, c) for i, a in enumerate(_rects) for c in _rects[i + 1:]
        if a[0] < c[2] and c[0] < a[2]
        and a[1] < c[3] and c[1] < a[3]], [])
+
+# v0.1.9 時間表示: シークバーの行の右端、クリックで
+# 現在時間と残り時間が切り替わり、状態を保持する
+window._time_remaining = False
+window._update_time_label(754000, 2199000)
+app.processEvents()
+_seek_tl = window.seek_slider.mapTo(
+    window, window.seek_slider.rect().topLeft())
+_time_tl = window.time_label.mapTo(
+    window, window.time_label.rect().topLeft())
+check("時間表示はシークバーと同じ行の右端",
+      (_time_tl.y() == _seek_tl.y()
+       and _time_tl.x() > _seek_tl.x() + window.seek_slider.width()
+       and _time_tl.x() + window.time_label.width()
+       == window.width() - 16), True)
+check("時間表示: 現在時間の文字",
+      window.time_label.text(), "0:12:34 / 0:36:39")
 window.resize(1180, 760)
 app.processEvents()
 
@@ -206,6 +237,34 @@ check("開いたら即再生",
       window.player.playbackState(),
       QMediaPlayer.PlaybackState.PlayingState)
 check("尺が取れる", window.player.duration() >= 7000, True)
+
+# 時間表示クリックで現在時間と残り時間が切り替わる (実クリック)
+window.player.pause()
+window.player.setPosition(2000)
+wait_for(lambda: abs(window.player.position() - 2000) < 500)
+app.processEvents()
+_dur = window.player.duration()
+check("時間表示: 再生中の現在時間",
+      window.time_label.text(),
+      tvp.time_display_text(window.player.position(), _dur, False))
+_seek_w = window.seek_slider.width()
+QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("時間表示クリックで残り時間",
+      window.time_label.text(),
+      tvp.time_display_text(window.player.position(), _dur, True))
+check("切り替え状態を保持する設定",
+      tvp.STORE.get("time_remaining"), True)
+check("切り替えでシークバー幅が跳ねない",
+      window.seek_slider.width(), _seek_w)
+QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("もう一度クリックで現在時間",
+      window.time_label.text(),
+      tvp.time_display_text(window.player.position(), _dur, False))
+check("切り替え状態を戻して保持",
+      tvp.STORE.get("time_remaining"), False)
+window.player.play()
 check("動画情報の形式", window._video_info.get("file_format"), "MP4 (isom)")
 check("動画情報の解像度",
       (window._video_info.get("width"),
@@ -580,7 +639,7 @@ send_key_real(Qt.Key.Key_Period)
 check(".で1F進む", window.player.position(), 2033)
 send_key_real(Qt.Key.Key_Comma)
 check(",で1F戻る", window.player.position(), 2000)
-# v0.1.8: カーソルキーはフォーカス位置によらず
+# v0.1.7: カーソルキーはフォーカス位置によらず
 # 上下で音量 (5%刻み)、左右で早送り・戻し。
 # 音量バーにフォーカスが残っても左右で音量が動かない
 window.volume_slider.setValue(50)
@@ -634,7 +693,7 @@ check("音量0%で↓しても0%+OSD",
 window.volume_slider.setValue(50)
 window.player.setPosition(2000)
 settle()
-# v0.1.8: 動画を開いたら最適サイズに拡大する。
+# v0.1.7: 動画を開いたら最適サイズに拡大する。
 # 小さい動画 (320x180) は最小幅480のまま
 window.player.pause()
 window.move(5, 5)
@@ -646,7 +705,7 @@ wait_for(lambda: window.player.duration() > 0
 settle()
 window.player.pause()
 check("小さい動画は最小幅のまま",
-      (window.width(), window.height()), (480, 516))
+      (window.width(), window.height()), (480, 495))
 # 中くらいの動画 (640x360) は原寸+操作部分の高さ
 window.set_input("/tmp/tvp-test/silent-medium.mp4")
 wait_for(lambda: window.player.duration() > 0

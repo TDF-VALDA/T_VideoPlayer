@@ -114,7 +114,7 @@ dlg.grab().save(os.path.join(BASE, "shots", "04-settings.png"))
 dlg.close()
 
 # 最小幅480pxの通常画面 (案Z3照合用)
-window.resize(480, 516)
+window.resize(480, 495)
 app.processEvents()
 time.sleep(0.3)
 app.processEvents()
