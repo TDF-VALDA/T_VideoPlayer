@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.3 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.4 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -95,10 +95,10 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.3")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.4")
 check("transport labels",
       [b.text() for b in window.transport_btns],
-      ["◀ 5S", "◀ 1S", "◀ 1F", "再生", "■ 停止", "ピッチ：1.0x ▼",
+      ["◀ 5S", "◀ 1S", "◀ 1F", "", "■ 停止", "ピッチ：1.0x ▼",
        "1F ▶", "1S ▶", "5S ▶", "A", "B", "解除"])
 menus = [a.text() for a in window.menuBar().actions()]
 check("menus", menus, ["ファイル", "表示", "設定"])
@@ -167,13 +167,15 @@ def settings_dialog_open():
                for w in app.topLevelWidgets())
 
 
-settings_btn = [b for b in window.findChildren(_QPushButton)
-                if b.text() == "設定"][0]
-# 設定ボタンにフォーカスがある状態 (実機で設定画面が開いた形)
-settings_btn.setFocus()
+# 設定ボタンは絵に無いので置いていない (v0.1.4)。
+# 代わりに全画面ボタンにフォーカスがある状態で確かめる
+check("設定ボタンなし", any(
+    b.text() == "設定"
+    for b in window.findChildren(_QPushButton)), False)
+window.fullscreen_btn.setFocus()
 app.processEvents()
 press_space_real()
-check("設定ボタンfocusでスペース一時停止",
+check("全画面ボタンfocusでスペース一時停止",
       window.player.playbackState(),
       QMediaPlayer.PlaybackState.PausedState)
 check("スペースで設定画面が開かない", settings_dialog_open(), False)
@@ -381,8 +383,9 @@ def green_pixels(widget):
     for y in range(image.height()):
         for x in range(image.width()):
             c = image.pixelColor(x, y)
-            if c.green() > 150 and c.green() > c.red() + 60 \
-                    and c.green() > c.blue() + 30:
+            # A-Bの印の濃い緑だけを数える (進んだ分の緑とは別)
+            if c.green() > 180 and c.red() < 60 \
+                    and c.green() > c.blue() + 60:
                 count += 1
     return count
 
@@ -404,7 +407,7 @@ app.processEvents()
 check("解除で印が消える",
       (window.seek_slider._ab_a_ratio,
        window.seek_slider._ab_b_ratio), (None, None))
-check("解除で緑が消える", green_pixels(window.seek_slider), 0)
+check("解除でA-Bの緑が消える", green_pixels(window.seek_slider), 0)
 
 # 全画面でもOSDが出る
 window.toggle_fullscreen()

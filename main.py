@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.3
+# T_VideoPlayer (TVP) v0.1.4
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -64,8 +64,10 @@ def _enable_bundled_multimedia():
 
 _enable_bundled_multimedia()
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtCore import (
+    QEvent, QPoint, QPointF, QRect, Qt, QTimer, QUrl)
+from PySide6.QtGui import (
+    QColor, QCursor, QPainter, QPen, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -94,8 +96,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.3"
-BUILD_DATE = "2026-12-16"
+VERSION = "0.1.4"
+BUILD_DATE = "2026-12-17"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
 # 2026-12-15 TDF指示)。前回の音量は覚えない
@@ -1026,6 +1028,104 @@ class SeekSlider(QSlider):
         painter.end()
 
 
+class PlayButton(QPushButton):
+    """大きな丸い再生ボタン (layout_l の絵の形)。
+
+    緑の丸に白い三角を描き、再生中は一時停止の印
+    (縦棒2本) に切り替える。文字は出さない
+    (2026-12-17 TDF指摘「絵の通りに直して」)。
+    """
+
+    def __init__(self):
+        super().__init__("")
+        self._playing = False
+        self.setFixedSize(104, 104)
+        self.setToolTip("再生")
+        self.setAccessibleName("再生")
+
+    def set_playing(self, playing):
+        """再生中かどうかで印と読み上げ名を切り替える。"""
+        self._playing = bool(playing)
+        name = "一時停止" if self._playing else "再生"
+        self.setToolTip(name)
+        self.setAccessibleName(name)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            fill = QColor(90, 98, 110)
+            edge = QColor(138, 146, 158)
+            mark = QColor(200, 204, 210)
+        elif self.isDown():
+            fill = QColor(37, 138, 73)
+            edge = QColor(220, 255, 230)
+            mark = QColor(255, 255, 255)
+        else:
+            fill = QColor(46, 170, 90)
+            edge = QColor(220, 255, 230)
+            mark = QColor(255, 255, 255)
+        painter.setPen(QPen(edge, 3))
+        painter.setBrush(fill)
+        painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(mark)
+        cx = self.width() / 2
+        cy = self.height() / 2
+        if self._playing:
+            # 一時停止の印: 縦棒2本
+            painter.drawRoundedRect(
+                int(cx - 20), int(cy - 24), 14, 48, 3, 3)
+            painter.drawRoundedRect(
+                int(cx + 6), int(cy - 24), 14, 48, 3, 3)
+        else:
+            # 再生の印: 白い三角 (絵の位置と大きさ)
+            painter.drawPolygon(QPolygonF([
+                QPointF(cx - 16, cy - 25),
+                QPointF(cx - 16, cy + 25),
+                QPointF(cx + 30, cy),
+            ]))
+        painter.end()
+
+
+# layout_l の絵に合わせた操作まわりの見た目。
+# ボタンは濃い青灰色に明るい縁、角は丸くする
+CONTROL_BUTTON_STYLE = (
+    "QPushButton { background: #343a44; color: #f0f0f0;"
+    " border: 2px solid #788294; border-radius: 12px;"
+    " padding: 0px; }"
+    "QPushButton:hover { background: #3d4450; }"
+    "QPushButton:pressed { background: #2a3038; }"
+    "QPushButton:disabled { background: #2b3038;"
+    " color: #9aa2ae; border-color: #565e6a; }"
+    "QPushButton::menu-indicator { image: none; width: 0px; }")
+
+# シークバーは絵のように太く、進んだ分は緑、つまみは白い楕円
+SEEK_SLIDER_STYLE = (
+    "QSlider::groove:horizontal { height: 16px;"
+    " background: #464c56; border-radius: 8px; }"
+    "QSlider::sub-page:horizontal { height: 16px;"
+    " background: #5ac878; border-radius: 8px; }"
+    "QSlider::add-page:horizontal { height: 16px;"
+    " background: #464c56; border-radius: 8px; }"
+    "QSlider::handle:horizontal { width: 24px; height: 32px;"
+    " margin: -8px 0px; background: #f0f0f0;"
+    " border: none; border-radius: 12px; }")
+
+# 音量スライダーも絵のように太めで、進んだ分は緑
+VOLUME_SLIDER_STYLE = (
+    "QSlider::groove:horizontal { height: 12px;"
+    " background: #464c56; border-radius: 6px; }"
+    "QSlider::sub-page:horizontal { height: 12px;"
+    " background: #5ac878; border-radius: 6px; }"
+    "QSlider::add-page:horizontal { height: 12px;"
+    " background: #464c56; border-radius: 6px; }"
+    "QSlider::handle:horizontal { width: 18px; height: 24px;"
+    " margin: -6px 0px; background: #f0f0f0;"
+    " border: none; border-radius: 9px; }")
+
+
 # ----------------------------------------------------------------------
 # メイン画面 (映像がウィンドウいっぱい、下に再生まわり)
 # ----------------------------------------------------------------------
@@ -1107,10 +1207,21 @@ class MainWindow(mc.FamilyMainWindow):
 
         central = QWidget()
         central.setMouseTracking(True)
+        # 操作まわりは layout_l の絵のように黒に近い背景
+        central.setStyleSheet(
+            "background: #14171c; color: #d7dde6;")
         self.setCentralWidget(central)
         self._central = central
         root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
         self._root_layout = root
+        # メニューバーも絵のように濃い背景で、項目の間隔を広げる
+        self.menuBar().setStyleSheet(
+            "QMenuBar { background: #26292f; color: #e6e6e6; }"
+            "QMenuBar::item { background: transparent;"
+            " padding: 6px 18px; }"
+            "QMenuBar::item:selected { background: #3a3f47; }")
 
         # 案内文言を消した場所は詰め切らず、少し余白を残す
         # (HVE と同じ形)
@@ -1156,21 +1267,39 @@ class MainWindow(mc.FamilyMainWindow):
         # 全画面ではこれを映像の下に重ねて出し入れする
         self.controls_panel = QWidget()
         self.controls_panel.setMouseTracking(True)
+        self.controls_panel.setStyleSheet(
+            "background: #14171c; color: #d7dde6;")
         panel_layout = QVBoxLayout(self.controls_panel)
-        panel_layout.setContentsMargins(0, 0, 0, 0)
+        # シークバーの左右の余白は絵の60pxに合わせる
+        panel_layout.setContentsMargins(60, 6, 60, 8)
+        panel_layout.setSpacing(4)
 
         self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 1000)
         self.seek_slider.setEnabled(False)
+        self.seek_slider.setFixedHeight(32)
+        self.seek_slider.setStyleSheet(SEEK_SLIDER_STYLE)
         self.seek_slider.sliderPressed.connect(self._seek_started)
         self.seek_slider.sliderReleased.connect(self._seek_finished)
         panel_layout.addWidget(self.seek_slider)
 
-        # 時刻表示はシークバーの下の左側に出す
+        # 時刻表示はシークバーの下の左側、音量は同じ行の
+        # 右側に出す (layout_l の絵の並び)
         time_row = QHBoxLayout()
+        time_row.setSpacing(8)
         self.time_label = QLabel("0:00.000 / 0:00")
         time_row.addWidget(self.time_label)
         time_row.addStretch()
+        volume_label = QLabel("音量")
+        volume_label.setFixedWidth(52)
+        time_row.addWidget(volume_label)
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(max(0, min(100, volume)))
+        self.volume_slider.setFixedSize(180, 24)
+        self.volume_slider.setStyleSheet(VOLUME_SLIDER_STYLE)
+        self.volume_slider.valueChanged.connect(self._volume_changed)
+        time_row.addWidget(self.volume_slider)
         panel_layout.addLayout(time_row)
 
         # レイアウト (2026-12-16 TDF決定、layout_l の形):
@@ -1185,7 +1314,7 @@ class MainWindow(mc.FamilyMainWindow):
         self.back1_btn.clicked.connect(lambda: self.step_seconds(-1000))
         self.frame_back_btn = QPushButton("◀ 1F")
         self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
-        self.play_btn = QPushButton("再生")
+        self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self.toggle_play)
         # 全画面ボタン (2026-12-16 TDF決定)。停止と対の位置。
         # 動画を開いていなくても押せる。全画面中も押せて抜けられる
@@ -1240,48 +1369,54 @@ class MainWindow(mc.FamilyMainWindow):
             btn.setFixedSize(96, 48)
         self.fullscreen_btn.setFixedSize(130, 36)
         self.stop_btn.setFixedSize(130, 36)
-        # 再生ボタンは大きな丸。緑地に白文字で、無効時は灰色
-        self.play_btn.setFixedSize(104, 104)
-        self.play_btn.setStyleSheet(
-            "QPushButton { background: #2eaa5a; color: #ffffff;"
-            " border: 3px solid #dcffe6; border-radius: 52px;"
-            " font-weight: bold; }"
-            "QPushButton:disabled { background: #5a626e;"
-            " color: #c8ccd2; border-color: #8a929e; }"
-            "QPushButton:pressed { background: #258a49; }")
-        left_grid = QGridLayout()
-        left_grid.setHorizontalSpacing(8)
-        left_grid.setVerticalSpacing(8)
-        # 列幅: 外側・内側・中央・内側・外側
-        for col, width in enumerate((96, 96, 130, 96, 96)):
-            left_grid.setColumnMinimumWidth(col, width)
-        left_grid.addWidget(self.fullscreen_btn, 0, 2,
-                            Qt.AlignmentFlag.AlignCenter)
-        left_grid.addWidget(self.back5_btn, 1, 1)
-        left_grid.addWidget(self.fwd5_btn, 1, 3)
-        left_grid.addWidget(self.back1_btn, 2, 0)
-        left_grid.addWidget(self.play_btn, 1, 2, 3, 1,
-                            Qt.AlignmentFlag.AlignCenter)
-        left_grid.addWidget(self.fwd1_btn, 2, 4)
-        left_grid.addWidget(self.frame_back_btn, 3, 1)
-        left_grid.addWidget(self.frame_fwd_btn, 3, 3)
-        left_grid.addWidget(self.stop_btn, 4, 2,
-                            Qt.AlignmentFlag.AlignCenter)
-        controls.addLayout(left_grid)
+        # ボタンの見た目は絵の濃い青灰色に揃える
+        for btn in (self.back5_btn, self.back1_btn,
+                    self.frame_back_btn, self.frame_fwd_btn,
+                    self.fwd1_btn, self.fwd5_btn,
+                    self.fullscreen_btn, self.stop_btn,
+                    self.rate_btn, self.ab_a_btn,
+                    self.ab_b_btn, self.ab_clear_btn):
+            btn.setStyleSheet(CONTROL_BUTTON_STYLE)
+        # 左側の配置は layout_l の絵の座標そのままに固定する。
+        # 絵 (1280x870) での中心位置を測り、再生ボタン中心
+        # (370, 765) からの差で置く。格子配置だと外側の
+        # 1Sボタンが再生から225px離れて絵より広がったため
+        # (絵では145px)。ボタン同士の隙間は少し開ける形
+        left_cluster = QWidget()
+        left_cluster.setFixedSize(386, 200)
+        # (ボタン, 中心x, 中心y) は左の塊の中の座標。
+        # 再生中心は (193, 100)
+        for btn, cx, cy in (
+                (self.fullscreen_btn, 193, 18),
+                (self.back5_btn, 68, 43),
+                (self.fwd5_btn, 318, 43),
+                (self.back1_btn, 48, 100),
+                (self.play_btn, 193, 100),
+                (self.fwd1_btn, 338, 100),
+                (self.frame_back_btn, 68, 157),
+                (self.frame_fwd_btn, 318, 157),
+                (self.stop_btn, 193, 182)):
+            btn.setParent(left_cluster)
+            btn.move(cx - btn.width() // 2,
+                     cy - btn.height() // 2)
+            btn.show()
+        self.left_cluster = left_cluster
+        # 絵では左の塊は画面左端から177px、シークバー左端
+        # (60px) から117px入った位置にある。ただし画面が
+        # 狭い全画面では右側と重なるので、その時は余白を
+        # 詰める (resizeEvent で調整)
+        self._left_spacer = QWidget()
+        self._left_spacer.setFixedWidth(117)
+        controls.addWidget(self._left_spacer)
+        controls.addWidget(left_cluster)
         controls.addStretch()
 
-        # 右側: 音量・ピッチ・A・B・解除・A-B時間を縦に並べる
+        # 右側: ピッチ・A・B・解除・A-B時間を縦に並べる。
+        # 音量は時刻と同じ行の右側 (絵の並び)。
+        # ピッチの上端は絵では全画面ボタンの下端あたりに来る
         right_col = QVBoxLayout()
         right_col.setSpacing(8)
-        volume_row = QHBoxLayout()
-        volume_row.addWidget(QLabel("音量"))
-        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
-        self.volume_slider.setRange(0, 100)
-        self.volume_slider.setValue(max(0, min(100, volume)))
-        self.volume_slider.setFixedWidth(180)
-        self.volume_slider.valueChanged.connect(self._volume_changed)
-        volume_row.addWidget(self.volume_slider)
-        right_col.addLayout(volume_row)
+        right_col.setContentsMargins(0, 30, 0, 0)
         # ピッチボタンは「ピッチ：0.25x ▼」まで全部見える幅。
         # 右側の並びの幅 (240px) に合わせる
         self.rate_btn.setFixedSize(240, 44)
@@ -1290,7 +1425,7 @@ class MainWindow(mc.FamilyMainWindow):
         ab_row.setSpacing(8)
         self.ab_a_btn.setFixedSize(64, 44)
         self.ab_b_btn.setFixedSize(64, 44)
-        self.ab_clear_btn.setFixedSize(96, 44)
+        self.ab_clear_btn.setFixedSize(92, 44)
         ab_row.addWidget(self.ab_a_btn)
         ab_row.addWidget(self.ab_b_btn)
         ab_row.addWidget(self.ab_clear_btn)
@@ -1298,7 +1433,8 @@ class MainWindow(mc.FamilyMainWindow):
         # A・Bの時刻はA・B・解除ボタンの下に出す (2026-12-16)
         self.ab_label = QLabel("")
         self.ab_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.ab_label.setFixedWidth(240)
+        self.ab_label.setFixedSize(240, 24)
+        self.ab_label.setStyleSheet("color: #96e6af;")
         right_col.addWidget(self.ab_label)
         right_col.addStretch()
         controls.addLayout(right_col)
@@ -1313,16 +1449,11 @@ class MainWindow(mc.FamilyMainWindow):
             widget.installEventFilter(self)
 
         self.status_label = QLabel("")
+        self.status_label.setFixedHeight(22)
         root.addWidget(self.status_label)
-
-        # 下のボタン行: 左端に設定のみ (家族共通の形)
-        btn_row = QHBoxLayout()
-        settings_btn = QPushButton("設定")
-        settings_btn.clicked.connect(self.show_settings)
-        btn_row.addWidget(settings_btn)
-        btn_row.addStretch()
-        root.addLayout(btn_row)
-        self._btn_row = btn_row
+        # 左下の設定ボタンは絵に無いので置かない
+        # (2026-12-17 TDF指摘)。設定はメニューの
+        # 「設定」から開く
 
         self.player.positionChanged.connect(self._position_changed)
         self.player.durationChanged.connect(self._duration_changed)
@@ -1773,7 +1904,8 @@ class MainWindow(mc.FamilyMainWindow):
         self.file_label.show()
         self.status_label.show()
         # コントロールを元の場所 (映像の下) へ戻す
-        self.controls_panel.setStyleSheet("")
+        self.controls_panel.setStyleSheet(
+            "background: #14171c; color: #d7dde6;")
         self.controls_panel.show()
         index = self._root_layout.indexOf(self.status_label)
         self._root_layout.insertWidget(index, self.controls_panel)
@@ -1815,6 +1947,12 @@ class MainWindow(mc.FamilyMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # 左の塊の左余白は絵の117pxが基本。画面が狭い時は
+        # 右側の並びと重ならないよう余白を詰める
+        # (左の塊386px + 右側240px + 左右余白120px が要る)
+        spacer = max(0, min(117, self.width() - 746))
+        if hasattr(self, "_left_spacer"):
+            self._left_spacer.setFixedWidth(spacer)
         self._place_controls()
         if self.osd_label.isVisible():
             self._place_osd()
@@ -1907,10 +2045,10 @@ class MainWindow(mc.FamilyMainWindow):
         super().keyPressEvent(event)
 
     def _state_changed(self, state):
-        if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.play_btn.setText("一時停止")
-        else:
-            self.play_btn.setText("再生")
+        # 再生ボタンは文字ではなく印で示す (絵の形)。
+        # 再生中は一時停止の印、それ以外は三角
+        self.play_btn.set_playing(
+            state == QMediaPlayer.PlaybackState.PlayingState)
 
     def _duration_changed(self, duration):
         self._update_time_label(self.player.position(), duration)

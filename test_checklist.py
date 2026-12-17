@@ -1,4 +1,4 @@
-# TVP v0.1.3 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.4 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -34,7 +34,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.3")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.4")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][5], "ピッチ：1.0x ▼")
@@ -44,7 +44,9 @@ check("表示メニューは情報のみ(字幕なし)", menus["表示"], ["情�
 btn_texts = [b.text() for b in window.findChildren(QPushButton)]
 check("字幕ボタンなし", any("字幕" in t for t in btn_texts), False)
 check("再生列の並び", [b.text() for b in window.transport_btns],
-      ["◀ 5S","◀ 1S","◀ 1F","再生","■ 停止","ピッチ：1.0x ▼","1F ▶","1S ▶","5S ▶","A","B","解除"])
+      ["◀ 5S","◀ 1S","◀ 1F","","■ 停止","ピッチ：1.0x ▼","1F ▶","1S ▶","5S ▶","A","B","解除"])
+check("設定ボタンなし", "設定" in btn_texts, False)
+check("設定はメニューから", menus["設定"], ["設定を開く", "バージョン情報"])
 
 VIDEO = "/tmp/tvp-test/silent.mp4"
 tvp.STORE.set("resume_positions", tvp.resume_remove(tvp.STORE.get("resume_positions"), VIDEO))
@@ -160,7 +162,29 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.3 レイアウト (layout_l の形) ---
+# --- v0.1.4 レイアウト (layout_l の絵通りか数値で照合) ---
+# 絵 (1280x870) の中心座標を測った値。再生中心からの差で比べる
+check("再生ボタンは文字なし", window.play_btn.text(), "")
+# 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
+_playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+check("再生ボタンの印が状態と一致", window.play_btn._playing, _playing)
+check("再生ボタンの読み上げ名", window.play_btn.accessibleName(),
+      "一時停止" if _playing else "再生")
+# 設定はメニューから開ける (設定ボタンは無い)
+_settings_action = [x for a in window.menuBar().actions() if a.menu()
+                    for x in a.menu().actions()
+                    if x.text() == "設定を開く"][0]
+# 設定画面はモーダルなので、開いたら閉じる予約をしてから押す
+from PySide6.QtCore import QTimer as _QTimer
+_settings_opened = []
+def _close_settings():
+    for w in app.topLevelWidgets():
+        if isinstance(w, tvp.SettingsDialog) and w.isVisible():
+            _settings_opened.append(True)
+            w.close()
+_QTimer.singleShot(300, _close_settings)
+_settings_action.trigger(); app.processEvents()
+check("設定メニューで設定画面が開く", _settings_opened, [True])
 # 全画面ボタンがあって、動画なしでも押せる
 check("全画面ボタン", window.fullscreen_btn.text(), "全画面")
 check("全画面ボタン有効", window.fullscreen_btn.isEnabled(), True)
@@ -172,6 +196,27 @@ def center(w):
     p = w.mapTo(window, w.rect().center())
     return p.x(), p.y()
 px, py = center(window.play_btn)
+for name, btn, want in [
+    ("全画面の位置", window.fullscreen_btn, (0, -82)),
+    ("5S戻しの位置", window.back5_btn, (-125, -57)),
+    ("1S戻しの位置", window.back1_btn, (-145, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-125, 57)),
+    ("5S送りの位置", window.fwd5_btn, (125, -57)),
+    ("1S送りの位置", window.fwd1_btn, (145, 0)),
+    ("1F送りの位置", window.frame_fwd_btn, (125, 57)),
+    ("停止の位置", window.stop_btn, (0, 82)),
+]:
+    cx, cy = center(btn)
+    check(name, (cx - px, cy - py), want)
+for name, btn, want in [
+    ("送りボタン大きさ", window.back5_btn, (96, 48)),
+    ("全画面ボタン大きさ", window.fullscreen_btn, (130, 36)),
+    ("停止ボタン大きさ", window.stop_btn, (130, 36)),
+    ("ピッチボタン大きさ", window.rate_btn, (240, 44)),
+    ("Aボタン大きさ", window.ab_a_btn, (64, 44)),
+    ("解除ボタン大きさ", window.ab_clear_btn, (92, 44)),
+]:
+    check(name, (btn.width(), btn.height()), want)
 check("全画面は再生の上", center(window.fullscreen_btn)[1] < py, True)
 check("停止は再生の下", center(window.stop_btn)[1] > py, True)
 check("5S戻しは再生の左上", center(window.back5_btn)[0] < px and center(window.back5_btn)[1] < py, True)
