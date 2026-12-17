@@ -12,6 +12,8 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
 sys.path.insert(0, "/home/hatch/workspace/common-parts")
 
+from PySide6.QtCore import QPoint
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication
 import mytools_common as mc
 import main as tvp
@@ -52,11 +54,30 @@ if os.path.isfile(video):
     app.processEvents()
 
 os.makedirs(os.path.join(BASE, "shots"), exist_ok=True)
+
+
+def grab_with_osd():
+    """窓の画像に、別窓のOSDを実際の表示位置へ重ねて返す。
+
+    OSD は映像描画面の後ろに隠れないよう別窓にした
+    (v0.1.5) ため、窓だけの grab には写らない。
+    画面で見える形に合成する。
+    """
+    image = window.grab().toImage()
+    if window.osd_label.isVisible():
+        offset = (window.osd_label.geometry().topLeft()
+                  - window.mapToGlobal(QPoint(0, 0)))
+        painter = QPainter(image)
+        painter.drawImage(offset, window.osd_label.grab().toImage())
+        painter.end()
+    return image
+
+
 # 操作表示 (OSD) とA-B区間の緑表示が出た状態で撮る (v0.1.2)
 window.show_osd("ピッチ：1.5x")
 app.processEvents()
-window.grab().save(os.path.join(BASE, "shots", "01-main.png"))
-window.grab().save(os.path.join(BASE, "shots", "05-osd-ab.png"))
+grab_with_osd().save(os.path.join(BASE, "shots", "01-main.png"))
+grab_with_osd().save(os.path.join(BASE, "shots", "05-osd-ab.png"))
 
 window.show_video_info()
 app.processEvents()
@@ -70,8 +91,10 @@ app.processEvents()
 time.sleep(0.3)
 app.processEvents()
 window._show_controls()
+window.show_osd("早送り 5秒")
 app.processEvents()
-window.grab().save(os.path.join(BASE, "shots", "03-fullscreen.png"))
+grab_with_osd().save(
+    os.path.join(BASE, "shots", "03-fullscreen.png"))
 window.toggle_fullscreen()
 app.processEvents()
 
@@ -83,4 +106,5 @@ dlg.close()
 
 window.close()
 print("shots/01-main.png, shots/02-info.png, "
-      "shots/03-fullscreen.png, shots/04-settings.png を撮りました")
+      "shots/03-fullscreen.png, shots/04-settings.png, "
+      "shots/05-osd-ab.png を撮りました")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.4 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.5 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -82,6 +82,7 @@ check("未設定では戻らない",
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QCursor, QDropEvent, QKeyEvent, QMouseEvent
 from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 import mytools_common as mc
 
@@ -95,14 +96,61 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.4")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.5")
 check("transport labels",
       [b.text() for b in window.transport_btns],
-      ["◀ 5S", "◀ 1S", "◀ 1F", "", "■ 停止", "ピッチ：1.0x ▼",
-       "1F ▶", "1S ▶", "5S ▶", "A", "B", "解除"])
+      ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
+       "■ 停止", "ピッチ：1.0x ▼", "A", "B", "解除"])
 menus = [a.text() for a in window.menuBar().actions()]
 check("menus", menus, ["ファイル", "表示", "設定"])
 check("play disabled at start", window.play_btn.isEnabled(), False)
+
+# v0.1.5 横一列レイアウト: 停止 | ◀5S ◀1S ◀1F 再生 1F▶ 1S▶
+# 5S▶ | 全画面 が同じ高さで左から順に並ぶ
+def _center(widget):
+    point = widget.mapTo(window, widget.rect().center())
+    return point.x(), point.y()
+
+
+_row = [window.stop_btn, window.back5_btn, window.back1_btn,
+        window.frame_back_btn, window.play_btn,
+        window.frame_fwd_btn, window.fwd1_btn, window.fwd5_btn,
+        window.fullscreen_btn]
+check("再生列は横一列 (中心yが同じ)",
+      len({_center(b)[1] for b in _row}), 1)
+check("再生列の左右の順番",
+      [_center(b)[0] for b in _row]
+      == sorted(_center(b)[0] for b in _row), True)
+check("再生ボタンは64pxの丸",
+      (window.play_btn.width(), window.play_btn.height()), (64, 64))
+check("ピッチとA-Bは再生列の下の段",
+      _center(window.rate_btn)[1] > _center(window.play_btn)[1]
+      and _center(window.ab_a_btn)[1] == _center(window.rate_btn)[1]
+      and _center(window.ab_label)[1] == _center(window.rate_btn)[1],
+      True)
+check("A-B時間は解除の右",
+      _center(window.ab_label)[0] > _center(window.ab_clear_btn)[0],
+      True)
+check("音量は時刻と同じ行",
+      _center(window.volume_slider)[1] == _center(window.time_label)[1],
+      True)
+check("最小サイズ", (window.minimumSize().width(),
+                      window.minimumSize().height()), (880, 540))
+window.resize(880, 540)
+app.processEvents()
+_rects = []
+for _b in window.transport_btns + [window.fullscreen_btn,
+                                   window.volume_slider,
+                                   window.ab_label]:
+    _tl = _b.mapTo(window, _b.rect().topLeft())
+    _rects.append((_tl.x(), _tl.y(),
+                   _tl.x() + _b.width(), _tl.y() + _b.height()))
+check("最小サイズで重なりなし",
+      [(a, c) for i, a in enumerate(_rects) for c in _rects[i + 1:]
+       if a[0] < c[2] and c[0] < a[2]
+       and a[1] < c[3] and c[1] < a[3]], [])
+window.resize(1180, 760)
+app.processEvents()
 
 
 def wait_for(cond, timeout=8.0):
@@ -422,6 +470,146 @@ check("全画面でOSD表示", (window._fullscreen,
 window.toggle_fullscreen()
 app.processEvents()
 window.player.pause()
+
+# --- v0.1.5: ←→単独で5秒、OSDが実経路で出るか ---
+# 内部関数の直接呼び出しではなく、ボタンの実クリックと
+# フォーカスのある部品宛てのキー送出で確かめる。
+# OSD は映像描画面の後ろに隠れない別窓であること、
+# 位置が映像の左上であること、実際に文字が描かれている
+# こと (grab の白い画素)、フォーカスを奪わないことまで見る
+# (2026-12-17 TDF報告「文字でないけど？」。
+#  旧テストは isVisible と文字だけ見ていて、Windows で
+#  映像の後ろに隠れることを見逃した)
+
+
+def settle():
+    app.processEvents()
+    time.sleep(0.15)
+    app.processEvents()
+
+
+def send_key_real(key, mods=Qt.KeyboardModifier.NoModifier):
+    target = app.focusWidget() or window
+    for etype in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        app.sendEvent(target, QKeyEvent(etype, key, mods))
+    settle()
+
+
+window.activateWindow()
+window.player.pause()
+window.player.setPosition(1000)
+settle()
+# 5S▶ ボタンの実クリックで早送り OSD
+QTest.mouseClick(window.fwd5_btn, Qt.MouseButton.LeftButton)
+settle()
+check("5Sボタン実クリックで5秒進む", window.player.position(), 6000)
+check("ボタン操作でOSD早送り",
+      (window.osd_label.isVisible(), window.osd_label.text()),
+      (True, "早送り 5秒"))
+check("OSDは別窓", window.osd_label.isWindow(), True)
+check("OSDは枠なし・最前面・フォーカスを取らない",
+      bool(window.osd_label.windowFlags()
+           & Qt.WindowType.FramelessWindowHint)
+      and bool(window.osd_label.windowFlags()
+               & Qt.WindowType.WindowStaysOnTopHint)
+      and bool(window.osd_label.windowFlags()
+               & Qt.WindowType.WindowDoesNotAcceptFocus)
+      and bool(window.osd_label.windowFlags()
+               & Qt.WindowType.WindowTransparentForInput), True)
+check("OSDの位置は映像の左上",
+      window.osd_label.geometry().topLeft(),
+      window.video.mapToGlobal(QPoint(16, 16)))
+_osd_img = window.osd_label.grab().toImage()
+_white = sum(1 for _y in range(_osd_img.height())
+             for _x in range(_osd_img.width())
+             if _osd_img.pixelColor(_x, _y).red() > 200
+             and _osd_img.pixelColor(_x, _y).green() > 200)
+check("OSDの文字が実際に描かれている", _white > 50, True)
+check("OSDでメイン画面のフォーカスを奪わない",
+      window.isActiveWindow(), True)
+# ←→単独で5秒 (再生ボタンにフォーカスがある状態で)
+window.play_btn.setFocus()
+app.processEvents()
+check("再生ボタンにフォーカスがある",
+      app.focusWidget() is window.play_btn, True)
+send_key_real(Qt.Key.Key_Left)
+check("←単独で5秒戻る", window.player.position(), 1000)
+check("←でOSD巻き戻し", window.osd_label.text(), "巻き戻し 5秒")
+send_key_real(Qt.Key.Key_Right)
+check("→単独で5秒進む", window.player.position(), 6000)
+check("→でOSD早送り", window.osd_label.text(), "早送り 5秒")
+send_key_real(Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+check("Shift+←で1秒戻る", window.player.position(), 5000)
+check("Shift+←でOSD巻き戻し1秒",
+      window.osd_label.text(), "巻き戻し 1秒")
+send_key_real(Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+check("Ctrl+←で5秒戻る", window.player.position(), 0)
+# コマ送りは , . キーで残る
+window.player.setPosition(2000)
+settle()
+send_key_real(Qt.Key.Key_Period)
+check(".で1F進む", window.player.position(), 2033)
+send_key_real(Qt.Key.Key_Comma)
+check(",で1F戻る", window.player.position(), 2000)
+# スペース (ボタンフォーカス) で再生/一時停止 OSD
+check("スペース前に再生ボタンへフォーカス",
+      app.focusWidget() is window.play_btn, True)
+send_key_real(Qt.Key.Key_Space)
+check("スペースで再生+OSD",
+      (window.player.playbackState(), window.osd_label.text(),
+       window.osd_label.isVisible()),
+      (QMediaPlayer.PlaybackState.PlayingState, "再生", True))
+send_key_real(Qt.Key.Key_Space)
+check("スペースで一時停止+OSD",
+      (window.player.playbackState(), window.osd_label.text()),
+      (QMediaPlayer.PlaybackState.PausedState, "一時停止"))
+check("スペースで設定画面が開かない (v0.1.5でも)",
+      settings_dialog_open(), False)
+# 再生ボタンの実クリックでも OSD
+QTest.mouseClick(window.play_btn, Qt.MouseButton.LeftButton)
+settle()
+check("再生ボタン実クリック+OSD",
+      (window.player.playbackState(), window.osd_label.text(),
+       window.osd_label.isVisible()),
+      (QMediaPlayer.PlaybackState.PlayingState, "再生", True))
+QTest.mouseClick(window.play_btn, Qt.MouseButton.LeftButton)
+settle()
+check("一時停止ボタン実クリック+OSD",
+      (window.player.playbackState(), window.osd_label.text()),
+      (QMediaPlayer.PlaybackState.PausedState, "一時停止"))
+# 全画面中: コントロール表示 (実マウス移動) と ←→・スペース OSD
+window.player.setPosition(1000)
+settle()
+QTest.mouseClick(window.fullscreen_btn, Qt.MouseButton.LeftButton)
+settle()
+check("全画面ボタン実クリックで全画面", window._fullscreen, True)
+check("全画面入直後はコントロール非表示",
+      window.controls_panel.isVisible(), False)
+check("全画面コントロールはネイティブ窓",
+      window.controls_panel.testAttribute(
+          Qt.WidgetAttribute.WA_NativeWindow), True)
+send_mouse_move(QCursor.pos() + QPoint(120, 120))
+check("全画面でマウス移動でコントロール表示",
+      window.controls_panel.isVisible(), True)
+window.activateWindow()
+window.play_btn.setFocus()
+app.processEvents()
+send_key_real(Qt.Key.Key_Right)
+check("全画面で→5秒+OSD",
+      (window.player.position(), window.osd_label.isVisible(),
+       window.osd_label.text()), (6000, True, "早送り 5秒"))
+check("全画面でOSDの位置は映像の左上",
+      window.osd_label.geometry().topLeft(),
+      window.video.mapToGlobal(QPoint(16, 16)))
+send_key_real(Qt.Key.Key_Space)
+check("全画面でスペース再生+OSD",
+      (window.player.playbackState(), window.osd_label.text()),
+      (QMediaPlayer.PlaybackState.PlayingState, "再生"))
+send_key_real(Qt.Key.Key_Space)
+window.player.pause()
+QTest.mouseClick(window.fullscreen_btn, Qt.MouseButton.LeftButton)
+settle()
+check("全画面ボタン実クリックで抜ける", window._fullscreen, False)
 
 window.close()
 app.processEvents()

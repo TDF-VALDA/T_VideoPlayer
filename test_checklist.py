@@ -1,4 +1,4 @@
-# TVP v0.1.4 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.5 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -34,17 +34,17 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.4")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.5")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
-check("速度表示", [b.text() for b in window.transport_btns][5], "ピッチ：1.0x ▼")
+check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ：1.0x ▼")
 menus = {a.text(): [x.text() for x in a.menu().actions()] for a in window.menuBar().actions() if a.menu()}
 check("メニュー構成", list(menus), ["ファイル", "表示", "設定"])
 check("表示メニューは情報のみ(字幕なし)", menus["表示"], ["情報"])
 btn_texts = [b.text() for b in window.findChildren(QPushButton)]
 check("字幕ボタンなし", any("字幕" in t for t in btn_texts), False)
 check("再生列の並び", [b.text() for b in window.transport_btns],
-      ["◀ 5S","◀ 1S","◀ 1F","","■ 停止","ピッチ：1.0x ▼","1F ▶","1S ▶","5S ▶","A","B","解除"])
+      ["◀ 5S","◀ 1S","◀ 1F","","1F ▶","1S ▶","5S ▶","■ 停止","ピッチ：1.0x ▼","A","B","解除"])
 check("設定ボタンなし", "設定" in btn_texts, False)
 check("設定はメニューから", menus["設定"], ["設定を開く", "バージョン情報"])
 
@@ -88,6 +88,39 @@ def send_key(key, mods=Qt.KeyboardModifier.NoModifier):
     for et in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
         app.sendEvent(target, QKeyEvent(et, key, mods))
     app.processEvents()
+
+# v0.1.5: ←→単独で5秒 + OSD実経路 (ボタンフォーカス状態で)
+window.player.pause(); window.player.setPosition(1000)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+window.activateWindow(); window.play_btn.setFocus(); app.processEvents()
+check("再生ボタンにフォーカス", app.focusWidget() is window.play_btn, True)
+send_key(Qt.Key.Key_Right); time.sleep(0.15); app.processEvents()
+check("→単独で5秒進む", window.player.position(), 6000)
+check("→でOSD早送り5秒 (別窓)",
+      (window.osd_label.isVisible(), window.osd_label.text(),
+       window.osd_label.isWindow()), (True, "早送り 5秒", True))
+send_key(Qt.Key.Key_Left); time.sleep(0.15); app.processEvents()
+check("←単独で5秒戻る", window.player.position(), 1000)
+check("←でOSD巻き戻し5秒", window.osd_label.text(), "巻き戻し 5秒")
+send_key(Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+time.sleep(0.15); app.processEvents()
+check("Shift+→で1秒進む", window.player.position(), 2000)
+send_key(Qt.Key.Key_Period); time.sleep(0.15); app.processEvents()
+check(".で1F進む", window.player.position(), 2033)
+send_key(Qt.Key.Key_Comma); time.sleep(0.15); app.processEvents()
+check(",で1F戻る", window.player.position(), 2000)
+# 再生ボタンの実クリックでOSD
+QTest.mouseClick(window.play_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("再生ボタン実クリックでOSD再生",
+      (window.player.playbackState(), window.osd_label.text(),
+       window.osd_label.isVisible()),
+      (QMediaPlayer.PlaybackState.PlayingState, "再生", True))
+QTest.mouseClick(window.play_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("一時停止実クリックでOSD一時停止",
+      (window.player.playbackState(), window.osd_label.text()),
+      (QMediaPlayer.PlaybackState.PausedState, "一時停止"))
 
 # F11 / Alt+Enter (フォーカス部品宛て)
 window.play_btn.setFocus(); app.processEvents()
@@ -162,8 +195,7 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.4 レイアウト (layout_l の絵通りか数値で照合) ---
-# 絵 (1280x870) の中心座標を測った値。再生中心からの差で比べる
+# --- v0.1.5 レイアウト (横一列か数値で照合) ---
 check("再生ボタンは文字なし", window.play_btn.text(), "")
 # 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
 _playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -188,55 +220,60 @@ check("設定メニューで設定画面が開く", _settings_opened, [True])
 # 全画面ボタンがあって、動画なしでも押せる
 check("全画面ボタン", window.fullscreen_btn.text(), "全画面")
 check("全画面ボタン有効", window.fullscreen_btn.isEnabled(), True)
-# 再生ボタンは大きな丸 (104x104)
-check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (104, 104))
-# 配置関係: 全画面は再生の上、停止は再生の下、
-# 巻き戻し系は再生の左、早送り系は再生の右
+# 再生ボタンは横一列に合う丸 (64x64)、緑の丸に三角/一時停止印
+check("再生ボタン大きさ", (window.play_btn.width(), window.play_btn.height()), (64, 64))
 def center(w):
     p = w.mapTo(window, w.rect().center())
     return p.x(), p.y()
 px, py = center(window.play_btn)
+# 横一列: 停止 | ◀5S ◀1S ◀1F 再生 1F▶ 1S▶ 5S▶ | 全画面
+# 中心yが全て同じで、中心xが左から順に並ぶ。再生中心からの差も照合
 for name, btn, want in [
-    ("全画面の位置", window.fullscreen_btn, (0, -82)),
-    ("5S戻しの位置", window.back5_btn, (-125, -57)),
-    ("1S戻しの位置", window.back1_btn, (-145, 0)),
-    ("1F戻しの位置", window.frame_back_btn, (-125, 57)),
-    ("5S送りの位置", window.fwd5_btn, (125, -57)),
-    ("1S送りの位置", window.fwd1_btn, (145, 0)),
-    ("1F送りの位置", window.frame_fwd_btn, (125, 57)),
-    ("停止の位置", window.stop_btn, (0, 82)),
+    ("停止の位置", window.stop_btn, (-362, 0)),
+    ("5S戻しの位置", window.back5_btn, (-256, 0)),
+    ("1S戻しの位置", window.back1_btn, (-168, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-80, 0)),
+    ("1F送りの位置", window.frame_fwd_btn, (80, 0)),
+    ("1S送りの位置", window.fwd1_btn, (168, 0)),
+    ("5S送りの位置", window.fwd5_btn, (256, 0)),
+    ("全画面の位置", window.fullscreen_btn, (362, 0)),
 ]:
     cx, cy = center(btn)
     check(name, (cx - px, cy - py), want)
 for name, btn, want in [
-    ("送りボタン大きさ", window.back5_btn, (96, 48)),
-    ("全画面ボタン大きさ", window.fullscreen_btn, (130, 36)),
-    ("停止ボタン大きさ", window.stop_btn, (130, 36)),
+    ("送りボタン大きさ", window.back5_btn, (80, 46)),
+    ("全画面ボタン大きさ", window.fullscreen_btn, (100, 46)),
+    ("停止ボタン大きさ", window.stop_btn, (100, 46)),
     ("ピッチボタン大きさ", window.rate_btn, (240, 44)),
     ("Aボタン大きさ", window.ab_a_btn, (64, 44)),
     ("解除ボタン大きさ", window.ab_clear_btn, (92, 44)),
+    ("A-B時間大きさ", window.ab_label, (220, 44)),
 ]:
     check(name, (btn.width(), btn.height()), want)
-check("全画面は再生の上", center(window.fullscreen_btn)[1] < py, True)
-check("停止は再生の下", center(window.stop_btn)[1] > py, True)
-check("5S戻しは再生の左上", center(window.back5_btn)[0] < px and center(window.back5_btn)[1] < py, True)
-check("1S戻しは再生の左", center(window.back1_btn)[0] < px, True)
-check("1F戻しは再生の左下", center(window.frame_back_btn)[0] < px and center(window.frame_back_btn)[1] > py, True)
-check("5S送りは再生の右上", center(window.fwd5_btn)[0] > px and center(window.fwd5_btn)[1] < py, True)
-check("1F送りは再生の右下", center(window.frame_fwd_btn)[0] > px and center(window.frame_fwd_btn)[1] > py, True)
-# 右側の縦並び: 音量・ピッチ・A・B・解除・A-B時間
-check("ピッチは音量の下", center(window.rate_btn)[1] > center(window.volume_slider)[1], True)
-check("Aはピッチの下", center(window.ab_a_btn)[1] > center(window.rate_btn)[1], True)
-check("A-B時間はABボタンの下", center(window.ab_label)[1] > center(window.ab_a_btn)[1], True)
-check("右側は再生より右", center(window.rate_btn)[0] > px, True)
+# 下の段: 左にピッチ、右にA・B・解除・A-B時間。音量は時刻と同じ行
+check("ピッチは再生列の下", center(window.rate_btn)[1] > py, True)
+check("Aはピッチと同じ段", center(window.ab_a_btn)[1], center(window.rate_btn)[1])
+check("BはAの右", center(window.ab_b_btn)[0] > center(window.ab_a_btn)[0], True)
+check("解除はBの右", center(window.ab_clear_btn)[0] > center(window.ab_b_btn)[0], True)
+check("A-B時間は解除の右・同じ段",
+      center(window.ab_label)[0] > center(window.ab_clear_btn)[0]
+      and center(window.ab_label)[1] == center(window.rate_btn)[1], True)
+check("ピッチはAより左", center(window.rate_btn)[0] < center(window.ab_a_btn)[0], True)
+check("音量は時刻と同じ行・再生列の上",
+      center(window.volume_slider)[1] == center(window.time_label)[1]
+      and center(window.volume_slider)[1] < py, True)
+check("最小サイズ", (window.minimumSize().width(),
+                      window.minimumSize().height()), (880, 540))
 # 狭くしてもボタンが重ならない (最小サイズ)
-window.resize(900, 620)
+window.resize(880, 540)
 app.processEvents()
 rects = []
-for b in window.transport_btns + [window.fullscreen_btn]:
+for b in window.transport_btns + [window.fullscreen_btn,
+                                  window.volume_slider, window.ab_label]:
     r = b.geometry()
     tl = b.mapTo(window, r.topLeft())
-    rects.append((b.text(), tl.x(), tl.y(), tl.x() + r.width(), tl.y() + r.height()))
+    rects.append((getattr(b, "text", lambda: type(b).__name__)(),
+                  tl.x(), tl.y(), tl.x() + r.width(), tl.y() + r.height()))
 overlap = []
 for i in range(len(rects)):
     for j in range(i + 1, len(rects)):
