@@ -1,4 +1,4 @@
-# TVP v0.1.9 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.10 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.9")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.10")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -254,7 +254,7 @@ check("通常画面Escで閉じる", window.isVisible(), False)
 
 print()
 
-# --- v0.1.9 レイアウト (案Z3を数値で照合) ---
+# --- v0.1.10 レイアウト (案Z3を数値で照合) ---
 check("再生ボタンは文字なし", window.play_btn.text(), "")
 # 印は再生状態と一致する (再生中は一時停止の印、それ以外は三角)
 _playing = window.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
@@ -365,9 +365,21 @@ QTest.keyClick(window, Qt.Key.Key_F11)
 app.processEvents()
 check("F11で全画面", window._fullscreen, True)
 check("全画面入直後は非表示", window.controls_panel.isVisible(), False)
-window._show_controls()
+# 実マウス移動でパネルが出ること (内部関数を直接呼ばない。
+# Windowsでは映像描画面がMouseMoveを吸うため、カーソル位置の
+# 見張りでも出ることを合わせて確認する)
+from PySide6.QtGui import QCursor
+QCursor.setPos(window.video.mapToGlobal(window.video.rect().center())
+               + type(window.video.rect().center())(30, 30))
+QTest.qWait(300)
 app.processEvents()
-check("全画面コントロール表示", window.controls_panel.isVisible(), True)
+check("マウス移動で全画面コントロール表示",
+      window.controls_panel.isVisible(), True)
+# マウスが止まって3秒で消えること
+QTest.qWait(3200)
+app.processEvents()
+check("3秒で全画面コントロール非表示",
+      window.controls_panel.isVisible(), False)
 QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
 check("Escで全画面を抜ける", window._fullscreen, False)

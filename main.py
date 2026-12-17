@@ -96,7 +96,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.9"
+VERSION = "0.1.10"
 BUILD_DATE = "2026-12-17"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -1402,6 +1402,15 @@ class MainWindow(mc.FamilyMainWindow):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(3000)
         self._hide_timer.timeout.connect(self._hide_controls)
+        # 全画面中はカーソル位置を定期的に見張る。
+        # Windows では映像の描画面 (ネイティブ子窓) が
+        # マウス移動を吸ってしまい、MouseMove イベントが
+        # アプリまで届かないことがある (2026-12-17 TDF報告
+        # 「全画面表示中マウス動かしても操作パネルでない」)。
+        # イベントに頼らず位置の変化で判定する
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setInterval(100)
+        self._cursor_timer.timeout.connect(self._poll_cursor)
 
         # メニューバー: ファイル / 表示 / 設定。
         # ファイルには「動画ファイルを開く」を終了の前に足し、
@@ -2229,10 +2238,12 @@ class MainWindow(mc.FamilyMainWindow):
         self._hide_timer.stop()
         self.controls_panel.hide()
         self._last_mouse_pos = QCursor.pos()
+        self._cursor_timer.start()
 
     def _exit_fullscreen(self):
         self._fullscreen = False
         self._hide_timer.stop()
+        self._cursor_timer.stop()
         self.showNormal()
         self.menuBar().show()
         self.top_spacer.show()
@@ -2279,6 +2290,12 @@ class MainWindow(mc.FamilyMainWindow):
             return
         self._last_mouse_pos = global_pos
         self._show_controls()
+
+    def _poll_cursor(self):
+        # 全画面中、カーソル位置の変化を見張る。
+        # 映像描画面にマウス移動イベントを吸われても、
+        # 位置が変わればここで拾える
+        self._mouse_moved(QCursor.pos())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

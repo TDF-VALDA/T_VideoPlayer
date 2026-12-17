@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.9 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.10 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -126,7 +126,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.9")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.10")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
@@ -193,7 +193,7 @@ check("最小サイズで重なりなし",
        if a[0] < c[2] and c[0] < a[2]
        and a[1] < c[3] and c[1] < a[3]], [])
 
-# v0.1.9 時間表示: シークバーの行の右端、クリックで
+# v0.1.10 時間表示: シークバーの行の右端、クリックで
 # 現在時間と残り時間が切り替わり、状態を保持する
 window._time_remaining = False
 window._update_time_label(754000, 2199000)
