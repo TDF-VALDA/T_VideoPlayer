@@ -322,3 +322,45 @@ offscreen後片付けでsegfaultする既存事象あり)。
 パス付き起動→2つ目は終了し、起動中TVPが切り替えて
 再生すること、ファイル無し起動も終了コード0で
 終わることを確認。
+
+v0.1.13 (2026-12-19): メニューバーの文字サイズ修正
+(兄弟会議室経由 TDF指示、兄弟全員チェック)。
+HTEでフォントサイズ設定 (16) がメニューバーへ均一に
+効かず、非選択時は小さくマウスを合わせると大きく
+なる症状。TVPはLinux/offscreenでは再現せず
+(フォント16で非選択79x17px、ホバー80x17px)、
+フォントサイズ変更への追随もLinuxでは効いていた。
+ただし作りはHTEの修正前と同じ (家族共通
+apply_font_size の setFont のみ、メニューバーの
+スタイルに font-size 無し) で、Windowsでは同じ
+症状が出る形だったため、HTEと同じく
+QMenuBar/QMenuBar::item/QMenu/QMenu::item の
+font-size をスタイルで固定する形にした
+(main.py の apply_font_size ラッパー、起動時と
+設定変更時の両方)。追加の見立て「文字サイズの
+指定が効いていない」も含め、設定変更でメニュー
+文字が追随すること (10pt 49x11px、14pt 72x16px、
+16pt 79x17px、20pt 102x23px) と、ホバーで
+大きくならないことをピクセル計測で確認。
+test_checklist に同確認を追加。
+その後、兄弟会議室から重要な共有: AL実機確認で
+QMenuBarへのスタイルシート指定 (font-size:16pt) は
+Windows実機で無効 (画像完全一致)。HTEはv1.2.16で
+QMenuBarへのスタイル指定自体を外して直し直し、
+ALは共通部品 mytools_common に style_menubar
+(メニューバーとメニューだけFusionスタイル＋フォント
+明示、add_standard_menus と apply_font_size の
+両方から呼ぶ) を追加した。TVPもスタイルシート固定
+方式をやめ、メニューバーのスタイルシート指定
+(背景#26292f、padding 6px 18px、選択時#3a3f47) を
+外し、共通部品 style_menubar で効かせる形にした。
+表示メニューは標準メニューの後から足すが、起動時と
+設定変更時の apply_font_size で拾われる。ピッチ
+選択メニューは共通部品の対象外なのでTVP側で同じく
+Fusionにした。共通部品が古い場合 (style_menubar
+なし) はTVP側で同じことをする代わりも入れた。
+再計測 (Linux): 10pt 49x11px、14pt 72x16px、
+16pt 80x18px、20pt 102x23px、ホバーでも同じ。
+項目の幅はpaddingが無くなった分狭くなった
+(16ptで120px→92px)。Windows実機の見た目は未確認、
+PC配置は再接続後。

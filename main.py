@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.12
+# T_VideoPlayer (TVP) v0.1.13
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -84,6 +84,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QLabel,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -91,6 +92,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QStyle,
+    QStyleFactory,
     QStyleOptionSlider,
     QTextEdit,
     QVBoxLayout,
@@ -100,8 +102,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.12"
-BUILD_DATE = "2026-12-18"
+VERSION = "0.1.13"
+BUILD_DATE = "2026-12-19"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
 # 2026-12-15 TDF指示)。前回の音量は覚えない
@@ -224,6 +226,63 @@ STORE = mc.Store(SETTINGS_PATH, {
     "time_remaining": False,
 })
 mc.bind_store(STORE)
+
+# メニューバーの文字サイズについて (2026-12-19 兄弟会議室経由
+# TDF指示、兄弟全員チェック): HTE でフォントサイズ設定が
+# メニューバーへ均一に効かず、非選択時は小さく、マウスを
+# 合わせると大きくなる症状が出た。AL の実機確認では、
+# QMenuBar へのスタイルシート指定 (font-size) は Windows
+# 実機で無効で、Windows 標準スタイルがメニューバーの文字を
+# システムの小さいフォントで描くことが原因だった。
+# 直し方は家族共通部品の style_menubar (メニューバーと
+# メニューだけ Fusion スタイルにしてフォントを明示する)。
+# 共通部品の apply_font_size と add_standard_menus から
+# 呼ばれる。TVP 側では、文字サイズ追随を妨げる疑いのある
+# QMenuBar へのスタイルシート指定を外した (HTE v1.2.16 と
+# 同じ形。指定なしで追随する RRM/PS と同じ)。
+# 共通部品が古い場合 (style_menubar が無い) は、同じことを
+# ここで行う
+
+
+def _style_menus_fusion():
+    """共通部品に style_menubar が無い場合の代わり。
+    メニューバーとメニューだけ Fusion スタイルにし、
+    フォントを明示する (共通部品 style_menubar と同じ作り)。"""
+    app = QApplication.instance()
+    if app is None:
+        return
+    for top in app.topLevelWidgets():
+        for bar in top.findChildren(QMenuBar):
+            style = QStyleFactory.create("Fusion")
+            style.setParent(bar)
+            targets = [bar]
+            for action in bar.actions():
+                if action.menu() is not None:
+                    targets.append(action.menu())
+            for w in targets:
+                w.setStyle(style)
+                w.setFont(app.font())
+def apply_font_size(size):
+    """文字の大きさを全体へ付け直す。家族共通部品の付け直しで
+    メニューバーとメニューも Fusion スタイル＋フォント明示に
+    なる (共通部品が新しい場合)。古い共通部品では代わりに
+    ここで同じことをする。表示メニューのように標準メニューの
+    後から足したメニューも、ここで拾われる。
+    ピッチ選択メニューのようなメニューバー以外のメニューは
+    共通部品の対象外なので、ここで同じく Fusion にする。"""
+    mc.apply_font_size(size)
+    if not hasattr(mc, "style_menubar"):
+        _style_menus_fusion()
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    for top in app.topLevelWidgets():
+        for menu in top.findChildren(QMenu):
+            style = QStyleFactory.create("Fusion")
+            style.setParent(menu)
+            menu.setStyle(style)
+            menu.setFont(app.font())
 
 
 # ----------------------------------------------------------------------
@@ -889,7 +948,7 @@ class SettingsDialog(mc.GeoDialog):
 
     def accept(self):
         size = self.font_spin.value()
-        mc.apply_font_size(size)
+        apply_font_size(size)
         STORE.set("font_size", size)
         super().accept()
 
@@ -1480,12 +1539,13 @@ class MainWindow(mc.FamilyMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self._root_layout = root
-        # メニューバーも濃い背景で、項目の間隔を広げる
-        self.menuBar().setStyleSheet(
-            "QMenuBar { background: #26292f; color: #e6e6e6; }"
-            "QMenuBar::item { background: transparent;"
-            " padding: 6px 18px; }"
-            "QMenuBar::item:selected { background: #3a3f47; }")
+        # メニューバーへスタイルシート指定は入れない。
+        # 入れると Windows 実機で文字サイズ指定が効かず、
+        # 非選択時は小さいまま・マウスを合わせた時だけ大きく
+        # 見える (2026-12-19 AL実機確認・HTE症状、兄弟全員
+        # チェック)。指定なしで追随する RRM/PS と同じ形にし、
+        # 文字サイズは共通部品 style_menubar (Fusion) で
+        # 効かせる。濃い背景と広い項目間隔はやめた
 
         # 案内文言を消した場所は詰め切らず、少し余白を残す
         # (HVE と同じ形)
@@ -2856,7 +2916,7 @@ def main():
     window.show()
     # 保存済みの文字サイズを、起動直後の表示にも効かせる
     # (app.setFont だけでは Windows で効かない前例があるため)
-    mc.apply_font_size(size)
+    apply_font_size(size)
     # コマンドラインで動画ファイルを渡されたら、それを開く
     # (ファイルの関連付けで開かれた場合もここに来る)
     if len(sys.argv) > 1:

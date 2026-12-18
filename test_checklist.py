@@ -1,4 +1,4 @@
-# TVP v0.1.12 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.13 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.12")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.13")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -473,6 +473,51 @@ thread.join(timeout=5)
 check("ファイル無しの2つ目起動は前面に出すだけ",
       (sent.get("ok"), window._input_path), (True, MKV))
 instance_server.server.close()
+
+# v0.1.13: メニューバーの文字サイズ (2026-12-19 兄弟会議室
+# 経由 TDF指示、HTEで非選択時は小さくマウスを合わせると
+# 大きくなる症状)。フォントサイズ設定にメニューバー文字が
+# 追随し、非選択時とホバー時で大きさが変わらないこと。
+# 文字の明るいピクセルの範囲で測る
+from PySide6.QtGui import QEnterEvent
+def menubar_text_size():
+    app.processEvents(); QTest.qWait(80); app.processEvents()
+    mb = window.menuBar()
+    img = mb.grab().toImage()
+    r = mb.actionGeometry(mb.actions()[0])
+    xs, ys = [], []
+    for y in range(r.y(), r.y() + r.height()):
+        for x in range(r.x(), r.x() + r.width()):
+            c = img.pixelColor(x, y)
+            if c.red() > 170 and c.green() > 170 and c.blue() > 170:
+                xs.append(x); ys.append(y)
+    return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+mb = window.menuBar()
+check("メニューバーへスタイルシート指定なし",
+      mb.styleSheet(), "")
+tvp.apply_font_size(10)
+small = menubar_text_size()
+tvp.apply_font_size(20)
+large_before = menubar_text_size()
+check("フォントサイズ設定にメニュー文字が追随",
+      large_before[0] > small[0] * 1.5
+      and large_before[1] > small[1] * 1.5, True)
+r0 = mb.actionGeometry(mb.actions()[0])
+pos0 = QPointF(r0.center())
+gpos0 = QPointF(mb.mapToGlobal(r0.center()))
+app.sendEvent(mb, QEnterEvent(pos0, pos0, gpos0))
+app.sendEvent(mb, QMouseEvent(QEvent.MouseMove, pos0, gpos0,
+                              Qt.NoButton, Qt.NoButton,
+                              Qt.NoModifier))
+check("メニューホバーで選択状態になる",
+      mb.activeAction(), mb.actions()[0])
+large_hover = menubar_text_size()
+check("ホバーでメニュー文字が大きくならない",
+      (abs(large_hover[0] - large_before[0]) <= 1,
+       large_hover[1] == large_before[1]), (True, True))
+app.sendEvent(mb, QEvent(QEvent.Leave))
+mb.setActiveAction(None)
+tvp.apply_font_size(14)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

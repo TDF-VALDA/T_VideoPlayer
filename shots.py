@@ -28,7 +28,7 @@ app.setFont(font)
 window = tvp.MainWindow()
 window.resize(1280, 870)
 window.show()
-mc.apply_font_size(14)
+tvp.apply_font_size(14)
 window.audio.setVolume(0)
 app.processEvents()
 
