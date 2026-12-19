@@ -1,4 +1,4 @@
-# TVP v0.1.14 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.15 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.14")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.15")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -436,6 +436,64 @@ QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
 check("無移動のまま抜けてもカーソル表示に戻る",
       (window._fullscreen, cursor_hidden()), (False, False))
+
+# v0.1.15: 全画面でピッチ選択が操作パネルの裏に出て選べない
+# (2026-12-20 TDF指摘)。メニューにも最前面指定を付け、
+# 開いている間はパネルを前面へ出さない
+check("ピッチ選択メニューに最前面指定",
+      bool(window.rate_menu.windowFlags()
+           & Qt.WindowType.WindowStaysOnTopHint), True)
+QTest.keyClick(window, Qt.Key.Key_F11)
+app.processEvents()
+QCursor.setPos(window.video.mapToGlobal(window.video.rect().center())
+               + type(window.video.rect().center())(30, 30))
+QTest.qWait(300)
+app.processEvents()
+check("ピッチ確認前にパネル表示",
+      window.controls_panel.isVisible(), True)
+# ピッチボタンを実クリックして選択メニューを開く
+QTest.mouseClick(window.rate_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+QTest.qWait(200)
+app.processEvents()
+check("全画面でピッチ選択メニューが開く",
+      (window.rate_menu.isVisible(),
+       app.activePopupWidget() is window.rate_menu), (True, True))
+# メニューを開いたままマウスを動かしても、パネルとカーソルは
+# 消えず、メニューは開いたまま (裏へ回らない)
+QCursor.setPos(window.rate_menu.mapToGlobal(
+    window.rate_menu.rect().center()))
+QTest.qWait(3400)
+app.processEvents()
+check("メニュー表示中はパネルとカーソルを消さない",
+      (window.rate_menu.isVisible(),
+       window.controls_panel.isVisible(), cursor_hidden()),
+      (True, True, False))
+# 速度を選んだらピッチが変わり、OSDが出る
+act15 = window.rate_actions[1.5]
+pos15 = window.rate_menu.actionGeometry(act15).center()
+QTest.mouseClick(window.rate_menu, Qt.MouseButton.LeftButton,
+                 Qt.KeyboardModifier.NoModifier, pos15)
+app.processEvents()
+check("全画面でピッチ選択できる",
+      (window.playback_rate, window.rate_btn.text(),
+       window.osd_label.text()),
+      (1.5, "ピッチ1.5x", "ピッチ：1.5x"))
+check("選択後はメニューが閉じる",
+      window.rate_menu.isVisible(), False)
+# 閉じたら通常の3秒消去に戻る
+QTest.qWait(3400)
+app.processEvents()
+check("メニューを閉じたら3秒でパネルとカーソル非表示",
+      (window.controls_panel.isVisible(), cursor_hidden()),
+      (False, True))
+QTest.keyClick(window, Qt.Key.Key_Escape)
+app.processEvents()
+check("ピッチ確認後にEscで抜けてカーソル表示",
+      (window._fullscreen, cursor_hidden()), (False, False))
+# ピッチを1.0へ戻す (後の確認に影響させない)
+window.set_playback_rate(1.0)
+app.processEvents()
 
 # v0.1.11: 「停止しました。」は時間では消えず、
 # 正常に再生が始まったら消える (2026-12-18 TDF決定)

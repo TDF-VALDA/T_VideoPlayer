@@ -1,4 +1,4 @@
-T_VideoPlayer (TVP) v0.1.14
+T_VideoPlayer (TVP) v0.1.15
 ===========================
 
 動画プレイヤーです。HyperVideoEditor (HVE) のプレイヤー部分を

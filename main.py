@@ -103,7 +103,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.14"
+VERSION = "0.1.15"
 BUILD_DATE = "2026-12-20"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
@@ -1670,6 +1670,14 @@ class MainWindow(mc.FamilyMainWindow):
         self.rate_btn = ControlButton("ピッチ1.0x")
         self.rate_btn.setToolTip("再生速度")
         self.rate_menu = QMenu(self.rate_btn)
+        # 全画面の操作パネルは最前面の別窓なので、ピッチ選択
+        # メニューにも最前面指定を付けないと、パネルの裏に出て
+        # 選べない (2026-12-20 TDF指摘)。通常画面でも害はない
+        self.rate_menu.setWindowFlags(
+            self.rate_menu.windowFlags()
+            | Qt.WindowType.WindowStaysOnTopHint)
+        # 開くたびに前面へ出す (最前面同士では後から出た方が前)
+        self.rate_menu.aboutToShow.connect(self.rate_menu.raise_)
         self.rate_actions = {}
         for rate in PLAYBACK_RATES:
             action = self.rate_menu.addAction(format_playback_rate(rate))
@@ -2471,14 +2479,22 @@ class MainWindow(mc.FamilyMainWindow):
             QPoint(0, self._central.height() - height))
         self.controls_panel.setGeometry(
             top_left.x(), top_left.y(), width, height)
-        self.controls_panel.raise_()
+        # メニューが開いている間はパネルを前面へ出さない。
+        # マウス移動のたびに raise_() すると、ピッチ選択
+        # メニューがパネルの裏へ回って選べなくなる
+        # (2026-12-20 TDF指摘)
+        app = QApplication.instance()
+        if app is None or app.activePopupWidget() is None:
+            self.controls_panel.raise_()
 
     def _show_controls(self):
         if not self._fullscreen:
             return
         self._place_controls()
         self.controls_panel.show()
-        self.controls_panel.raise_()
+        app = QApplication.instance()
+        if app is None or app.activePopupWidget() is None:
+            self.controls_panel.raise_()
         self._hide_timer.start(3000)
 
     def _hide_controls(self):

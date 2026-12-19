@@ -385,3 +385,18 @@ Escで抜けたら戻る、無移動でも3秒で消える)。
 checklist完了後のsegfaultは従来からのoffscreen
 後片付けの既存事象。Windows実機で物理マウスを
 止めた時にカーソルが実際に消えるかは未確認。
+
+v0.1.15 (2026-12-20): 全画面でピッチ選択が操作パネルの
+裏に出て選べない (TDF指摘)。原因: 全画面パネルは
+WindowStaysOnTopHint付き別窓、ピッチ選択は通常のQMenuで
+最前面指定なし。直し: rate_menuにも最前面指定＋
+aboutToShowでraise_()、メニュー表示中は_place_controls/
+_show_controlsでパネルをraise_()しない (マウス移動の
+たびにパネルが前へ出てメニューが裏へ回るため)。
+検証: test_core ALL OK、test_checklist 123項目
+FAILURES none (ピッチ確認8項目追加: 最前面指定、
+全画面で実クリックで開く、表示中3.4秒でもパネル・
+カーソル・メニュー維持、実クリックで1.5選択・OSD、
+閉じたら3秒消去、Escでカーソル復帰)。
+checklist完了後segfaultは既存事象。Windows実機で
+メニューがパネルより前に見えるかは未確認。
