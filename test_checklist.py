@@ -1,4 +1,4 @@
-# TVP v0.1.13 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.14 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.13")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.14")
 check("音量50%から", window.volume_slider.value(), 50)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
@@ -369,6 +369,14 @@ QTest.keyClick(window, Qt.Key.Key_F11)
 app.processEvents()
 check("F11で全画面", window._fullscreen, True)
 check("全画面入直後は非表示", window.controls_panel.isVisible(), False)
+# v0.1.14: 全画面でカーソルが止まって3秒でカーソルも消え、
+# 動かしたらカーソルとパネルが出る (2026-12-20 TDF命令)。
+# 消えた状態はアプリ全体の上書きカーソルが Blank かで見る
+def cursor_hidden():
+    override = app.overrideCursor()
+    return override is not None and \
+        override.shape() == Qt.CursorShape.BlankCursor
+check("全画面入直後はカーソル表示", cursor_hidden(), False)
 # 実マウス移動でパネルが出ること (内部関数を直接呼ばない。
 # Windowsでは映像描画面がMouseMoveを吸うため、カーソル位置の
 # 見張りでも出ることを合わせて確認する)
@@ -379,14 +387,55 @@ QTest.qWait(300)
 app.processEvents()
 check("マウス移動で全画面コントロール表示",
       window.controls_panel.isVisible(), True)
-# マウスが止まって3秒で消えること
+check("マウス移動でカーソル表示", cursor_hidden(), False)
+# マウスが止まって3秒でパネルとカーソルが消えること
 QTest.qWait(3200)
 app.processEvents()
 check("3秒で全画面コントロール非表示",
       window.controls_panel.isVisible(), False)
+check("3秒でカーソル非表示", cursor_hidden(), True)
+# 消えた状態でマウスを動かしたら、カーソルとパネルが出る
+QCursor.setPos(window.video.mapToGlobal(window.video.rect().center())
+               + type(window.video.rect().center())(-40, -20))
+QTest.qWait(300)
+app.processEvents()
+check("カーソル非表示からマウス移動で表示",
+      (cursor_hidden(), window.controls_panel.isVisible()),
+      (False, True))
+# シークバーを押しっぱなし (ドラッグ中) は、止まっていても
+# パネルとカーソルを消さない (操作の邪魔をしない)
+QTest.mousePress(window.seek_slider, Qt.MouseButton.LeftButton)
+app.processEvents()
+QTest.qWait(3400)
+app.processEvents()
+check("ドラッグ中はパネルとカーソルを消さない",
+      (window.controls_panel.isVisible(), cursor_hidden()),
+      (True, False))
+QTest.mouseRelease(window.seek_slider, Qt.MouseButton.LeftButton)
+app.processEvents()
+# 離して止まれば3秒で消え、Escで抜けたらカーソルは戻る
+QTest.qWait(3400)
+app.processEvents()
+check("ドラッグ後に止まって3秒でカーソル非表示",
+      cursor_hidden(), True)
 QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
 check("Escで全画面を抜ける", window._fullscreen, False)
+check("全画面を抜けたらカーソル表示に戻る",
+      cursor_hidden(), False)
+# 全画面に入ってマウスを一度も動かさなくても、3秒で
+# カーソルは消える (パネルは出ないまま)
+QTest.keyClick(window, Qt.Key.Key_F11)
+app.processEvents()
+QTest.qWait(3400)
+app.processEvents()
+check("全画面入後マウス無移動でも3秒でカーソル非表示",
+      (cursor_hidden(), window.controls_panel.isVisible()),
+      (True, False))
+QTest.keyClick(window, Qt.Key.Key_Escape)
+app.processEvents()
+check("無移動のまま抜けてもカーソル表示に戻る",
+      (window._fullscreen, cursor_hidden()), (False, False))
 
 # v0.1.11: 「停止しました。」は時間では消えず、
 # 正常に再生が始まったら消える (2026-12-18 TDF決定)

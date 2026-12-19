@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.13
+# T_VideoPlayer (TVP) v0.1.14
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -17,7 +17,8 @@
 # - MP4 以外 (mkv、webm 等) も再生できる
 # - 全画面表示がある (ダブルクリック / Alt+Enter / F11)。
 #   全画面ではボタンとシークバーが消え、マウスを動かした
-#   時だけ下に出て、止まって3秒で消える
+#   時だけ下に出て、止まって3秒で消える。マウスカーソルも
+#   止まって3秒で消え、動かすと出る (2026-12-20 TDF命令)
 # - 字幕はまだ出さない (見た目が HVE 側で決まるまで)
 #
 # 見た目や作法は兄弟アプリと家族共通部品 (mytools_common) に
@@ -102,8 +103,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.13"
-BUILD_DATE = "2026-12-19"
+VERSION = "0.1.14"
+BUILD_DATE = "2026-12-20"
 DEFAULT_FONT_SIZE = 14
 # 音量は起動時いつも50%から始める (MAXだとびっくりするため、
 # 2026-12-15 TDF指示)。前回の音量は覚えない
@@ -1463,6 +1464,10 @@ class MainWindow(mc.FamilyMainWindow):
         # だけでは、マウスが動いていないのに MouseMove が来る
         # ことがあるので、位置が変わった時だけ「動いた」とみなす
         self._last_mouse_pos = None
+        # 全画面でマウスカーソルを消しているか
+        # (2026-12-20 TDF命令: 止まって3秒で消し、
+        # 動かしたら出す。全画面を抜けたら必ず戻す)
+        self._cursor_hidden = False
         self._info_dialog = None
         # シングル/ダブルクリック判別: シングルの確定を遅らせる
         self._click_timer = QTimer(self)
@@ -1484,7 +1489,8 @@ class MainWindow(mc.FamilyMainWindow):
         # アクティブ化クリック判定の対象にしない
         # (自分の窓同士の行き来でクリックが無効になると困る)
         self._deactivated_by_osd_ms = None
-        # 全画面でマウスが止まって3秒でコントロールを消す
+        # 全画面でマウスが止まって3秒でコントロールと
+        # マウスカーソルを消す (同じ3秒)
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(3000)
@@ -1929,6 +1935,19 @@ class MainWindow(mc.FamilyMainWindow):
         elif event.type() == QEvent.Type.MouseMove:
             # 全画面ではマウスを動かしたらコントロールを出す
             self._mouse_moved(event.globalPosition().toPoint())
+        elif event.type() == QEvent.Type.MouseButtonPress \
+                and self._fullscreen:
+            # 全画面でクリックしたら、カーソルを出して3秒を
+            # 数え直す (消えたカーソルのままクリックした時に、
+            # どこを押したか分かるように。パネルは出さない)。
+            # クリック自体の処理はそのまま通す
+            target_window = watched.window() \
+                if isinstance(watched, QWidget) else None
+            if target_window in (self, self.controls_panel):
+                self._last_mouse_pos = \
+                    event.globalPosition().toPoint()
+                self._show_cursor()
+                self._hide_timer.start(3000)
         elif event.type() in (QEvent.Type.DragEnter,
                               QEvent.Type.DragMove,
                               QEvent.Type.Drop):
@@ -2401,9 +2420,12 @@ class MainWindow(mc.FamilyMainWindow):
         # 「全部画面にして！(マウス動かすまで)」)。
         # マウスを動かすまでコントロールは出さない。
         # 入る前からマウスが動いていても同じ
-        self._hide_timer.stop()
         self.controls_panel.hide()
+        self._show_cursor()
         self._last_mouse_pos = QCursor.pos()
+        # カーソルも、止まったまま3秒で消える
+        # (パネルは出さないまま。2026-12-20 TDF命令)
+        self._hide_timer.start(3000)
         self._cursor_timer.start()
 
     def _exit_fullscreen(self):
@@ -2413,6 +2435,8 @@ class MainWindow(mc.FamilyMainWindow):
         self._panel_return = True
         self._hide_timer.stop()
         self._cursor_timer.stop()
+        # 全画面を抜けたらカーソルは必ず表示に戻す
+        self._show_cursor()
         self.showNormal()
         self.menuBar().show()
         self.top_spacer.show()
@@ -2455,23 +2479,56 @@ class MainWindow(mc.FamilyMainWindow):
         self._place_controls()
         self.controls_panel.show()
         self.controls_panel.raise_()
-        self._hide_timer.start()
+        self._hide_timer.start(3000)
 
     def _hide_controls(self):
-        # マウスが止まって3秒で消す (2026-12-16)。
+        # マウスが止まって3秒で、コントロールとカーソルを
+        # 消す (コントロールは2026-12-16、カーソルは
+        # 2026-12-20 TDF命令。同じ3秒)。
         # コントロール上にマウスが乗っていても、動いていな
-        # ければ消す (乗っている間ずっと出続けるのを防ぐ)
-        if self._fullscreen:
-            self.controls_panel.hide()
-            self._last_mouse_pos = QCursor.pos()
+        # ければ消す (乗っている間ずっと出続けるのを防ぐ)。
+        # ただしボタン押しっぱなし (シークバー等のドラッグ中)
+        # やメニュー・別窓が開いている間は、操作の邪魔に
+        # なるので消さず、少し待って見直す
+        if not self._fullscreen:
+            return
+        app = QApplication.instance()
+        if QApplication.mouseButtons() \
+                != Qt.MouseButton.NoButton or (
+                    app is not None and (
+                        app.activePopupWidget() is not None
+                        or app.activeModalWidget() is not None)):
+            self._hide_timer.start(500)
+            return
+        self.controls_panel.hide()
+        self._hide_cursor()
+        self._last_mouse_pos = QCursor.pos()
+
+    def _hide_cursor(self):
+        # 全画面中だけカーソルを消す。映像描画面 (ネイティブ
+        # 子窓) の上でも消えるよう、窓ごとの指定ではなく
+        # アプリ全体の上書きカーソルを使う
+        if not self._fullscreen or self._cursor_hidden:
+            return
+        QApplication.setOverrideCursor(
+            QCursor(Qt.CursorShape.BlankCursor))
+        self._cursor_hidden = True
+
+    def _show_cursor(self):
+        if not self._cursor_hidden:
+            return
+        QApplication.restoreOverrideCursor()
+        self._cursor_hidden = False
 
     def _mouse_moved(self, global_pos):
-        # 全画面でマウスが実際に動いた時だけコントロールを出す
+        # 全画面でマウスが実際に動いた時だけ、カーソルと
+        # コントロールを出す
         if not self._fullscreen:
             return
         if global_pos == self._last_mouse_pos:
             return
         self._last_mouse_pos = global_pos
+        self._show_cursor()
         self._show_controls()
 
     def _poll_cursor(self):
