@@ -1,4 +1,4 @@
-# TVP v0.1.15 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.16 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,8 +37,37 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.15")
-check("音量50%から", window.volume_slider.value(), 50)
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.16")
+check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
+# 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
+# 設定ファイルへ保存され、作り直した窓 (再起動相当) が
+# その値で始まること。速度は1.0開始のまま
+QTest.keyClick(window, Qt.Key.Key_Up); app.processEvents()
+check("↑で音量55%", window.volume_slider.value(), 55)
+import json as _json
+with open(tvp.SETTINGS_PATH, encoding="utf-8") as _f:
+    check("音量が設定ファイルへ保存", _json.load(_f).get("volume"), 55)
+_reloaded = mc.Store(tvp.SETTINGS_PATH, {"volume": tvp.DEFAULT_VOLUME})
+check("再読込した保存値55", _reloaded.get("volume"), 55)
+# 別プロセスで起動し直して前回値で始まるか (実再起動)
+import subprocess as _sp
+_code = (
+    "import sys; sys.path.insert(0, '/home/hatch/workspace/tvp-dev');"
+    "sys.path.insert(0, '/home/hatch/workspace/common-parts');"
+    "import main as tvp;"
+    "from PySide6.QtWidgets import QApplication;"
+    "app = QApplication(sys.argv); w = tvp.MainWindow();"
+    "w.audio.setVolume(0);"
+    "print('VOLUME', w.volume_slider.value(), w.playback_rate)")
+_out = _sp.run([sys.executable, "-c", _code],
+               capture_output=True, text=True, timeout=60,
+               env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
+                    "QT_MEDIA_BACKEND": "ffmpeg"})
+check("再起動で音量55%・速度1.0から",
+      "VOLUME 55 1.0" in _out.stdout, True)
+QTest.keyClick(window, Qt.Key.Key_Down); app.processEvents()
+check("音量を50%へ戻す", window.volume_slider.value(), 50)
+window.audio.setVolume(0)
 check("速度1.0から", window.playback_rate, 1.0)
 check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
 menus = {a.text(): [x.text() for x in a.menu().actions()] for a in window.menuBar().actions() if a.menu()}

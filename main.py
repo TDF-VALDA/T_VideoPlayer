@@ -103,11 +103,11 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.15"
+VERSION = "0.1.16"
 BUILD_DATE = "2026-12-20"
 DEFAULT_FONT_SIZE = 14
-# 音量は起動時いつも50%から始める (MAXだとびっくりするため、
-# 2026-12-15 TDF指示)。前回の音量は覚えない
+# 音量は前回値を覚えて次回起動時もその値で始める
+# (2026-12-20 TDF命令)。初回・保存が無い時は50%
 DEFAULT_VOLUME = 50
 # 再生速度の選択肢。起動中は保持し、再起動で1.0に戻す
 # (2026-12-15 TDF指示)。ピッチ補正は有効にする
@@ -225,6 +225,9 @@ STORE = mc.Store(SETTINGS_PATH, {
     # 時間表示は現在時間か残り時間か (クリックで切替、
     # 次回起動時も保持する。2026-12-17 TDF決定)
     "time_remaining": False,
+    # 音量は前回値を保持する (2026-12-20 TDF命令)。
+    # 初回・保存が無い時は50%
+    "volume": DEFAULT_VOLUME,
 })
 mc.bind_store(STORE)
 
@@ -1531,7 +1534,12 @@ class MainWindow(mc.FamilyMainWindow):
         self.playback_rate = DEFAULT_PLAYBACK_RATE
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
-        volume = DEFAULT_VOLUME
+        # 音量は前回値で始める (保存が無ければ50%)
+        try:
+            volume = int(STORE.get("volume"))
+        except (TypeError, ValueError):
+            volume = DEFAULT_VOLUME
+        volume = max(0, min(100, volume))
         self.audio.setVolume(volume / 100.0)
 
         central = QWidget()
@@ -2768,9 +2776,11 @@ class MainWindow(mc.FamilyMainWindow):
         self.show_osd("ボリューム：%d%%" % value)
 
     def _volume_changed(self, value):
-        # 保存しない。次回起動も50%から始める。
+        # 前回値として保存し、次回起動時もこの値で始める
+        # (2026-12-20 TDF命令)。
         # 変更中は左上に「ボリューム：n%」を出す
         # (2026-12-17 TDF決定)
+        STORE.set("volume", int(value))
         self.audio.setVolume(value / 100.0)
         self.show_osd("ボリューム：%d%%" % value)
 
