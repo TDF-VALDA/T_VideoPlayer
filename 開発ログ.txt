@@ -408,3 +408,12 @@ _volume_changed で STORE.set("volume") 保存。
 速度は1.0x開始のまま。検証は test_checklist に
 実キー↑で55%→設定ファイル保存→再読込→窓作り直しで
 55%開始・速度1.0、↓で50%へ戻す項目を追加。
+
+v0.1.17 (2026-12-20): 二重起動ダイアログ最前面
+(TDF決定、兄弟共通、兄弟会議室経由)。TVPは受け渡し
+例外形のため、受け渡し失敗時の
+mc.notify_already_running 経路が対象。共通部品
+マスター更新版 (WindowStaysOnTopHint＋show＋
+raise_＋activateWindow) を同梱 mytools_common へ
+取り込んだ。test_checklist に最前面・表示・文言の
+確認項目を追加。

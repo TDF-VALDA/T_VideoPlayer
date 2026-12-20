@@ -1,4 +1,4 @@
-# TVP v0.1.16 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.17 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.16")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.17")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -654,6 +654,28 @@ check("ホバーでメニュー文字が大きくならない",
 app.sendEvent(mb, QEvent(QEvent.Leave))
 mb.setActiveAction(None)
 tvp.apply_font_size(14)
+
+# v0.1.17: 二重起動ダイアログは最前面 (2026-12-20 TDF決定、
+# 兄弟共通)。受け渡し失敗時の表示経路。execを差し替えて
+# 表示中の窓の旗・表示状態・文言を実物で確認する
+from PySide6.QtWidgets import QMessageBox as _QMB
+_seen = {}
+_orig_exec = _QMB.exec
+def _fake_exec(self):
+    _seen["topmost"] = bool(
+        self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+    _seen["visible"] = self.isVisible()
+    _seen["text"] = self.text()
+    return 0
+_QMB.exec = _fake_exec
+try:
+    tvp.mc.notify_already_running(tvp.APP_NAME)
+finally:
+    _QMB.exec = _orig_exec
+check("二重起動ダイアログは最前面で表示",
+      (_seen.get("topmost"), _seen.get("visible"),
+       _seen.get("text")),
+      (True, True, "すでに起動しています。"))
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)
