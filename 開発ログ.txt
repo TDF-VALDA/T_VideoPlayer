@@ -417,3 +417,25 @@ mc.notify_already_running 経路が対象。共通部品
 raise_＋activateWindow) を同梱 mytools_common へ
 取り込んだ。test_checklist に最前面・表示・文言の
 確認項目を追加。
+
+v0.1.18 (2026-12-20): エラーものは最前面に
+(TDF追加決定、兄弟共通、兄弟会議室経由)。TVPの
+エラー系ダイアログは2経路のみ: set_input の
+video_error 知らせと _player_error の再生エラー。
+どちらも QMessageBox.warning 直呼びで最前面指定
+なしだった。共通部品マスターの mc.show_error
+(exec_topmost_dialog: WindowStaysOnTopHint＋show＋
+raise_＋activateWindow) へ統一し、同梱
+mytools_common をマスター更新版へ取り替えた。
+確認・質問系はTVPに無し (設定・情報・バージョン
+情報は対象外。共通部品の folder_input/ListEditor/
+ProcessingDialog はTVP未使用)。全画面パネルも
+最前面別窓のため、メニュー・モーダル窓表示中は
+_show_controls でパネルを出さず、_place_controls
+でも raise しない形にした (従来はメニュー表示中
+のみ raise 抑止で、パネル表示自体はしていた)。
+検証: test_core 184項目ALL OK、test_checklist
+134項目FAILURES none (エラー2経路の最前面・表示・
+文言、全画面でエラー表示中はパネルを出さない、
+閉じたらパネルが出る、Escで抜けられるを追加。
+checklist完了後segfaultは既存事象)。

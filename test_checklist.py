@@ -1,4 +1,4 @@
-# TVP v0.1.17 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.18 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.17")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.18")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -666,6 +666,7 @@ def _fake_exec(self):
         self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
     _seen["visible"] = self.isVisible()
     _seen["text"] = self.text()
+    self.hide()
     return 0
 _QMB.exec = _fake_exec
 try:
@@ -676,6 +677,65 @@ check("二重起動ダイアログは最前面で表示",
       (_seen.get("topmost"), _seen.get("visible"),
        _seen.get("text")),
       (True, True, "すでに起動しています。"))
+
+# v0.1.18: エラーものは最前面 (2026-12-20 TDF決定、全兄弟)。
+# TVPのエラー表示は2経路 (開けないファイル・再生エラー)。
+# どちらも実経路で出し、表示中の旗・表示状態・文言を確認する
+_errs = []
+def _fake_exec2(self):
+    _errs.append((
+        bool(self.windowFlags()
+             & Qt.WindowType.WindowStaysOnTopHint),
+        self.isVisible(), self.text()))
+    self.hide()
+    return 0
+_QMB.exec = _fake_exec2
+try:
+    window.set_input("/tmp/tvp-test/nai-video.mp4")
+    window._player_error(QMediaPlayer.Error.ResourceError,
+                         "テスト用エラー")
+finally:
+    _QMB.exec = _orig_exec
+check("開けないファイルのエラーは最前面で表示",
+      (_errs[0][0], _errs[0][1],
+       "ファイルが見つかりません。" in _errs[0][2]),
+      (True, True, True))
+check("再生エラーの表示は最前面で表示",
+      (_errs[1][0], _errs[1][1],
+       "再生できませんでした。" in _errs[1][2]),
+      (True, True, True))
+# 全画面パネルも最前面の別窓なので、エラー表示 (モーダル窓)
+# が開いている間にマウスが動いても、パネルが前に出て
+# エラー表示を埋めないこと。閉じたら従来通り前に出ること
+QTest.keyClick(window, Qt.Key.Key_F11)
+app.processEvents()
+_during = {}
+from PySide6.QtCore import QTimer as _QTimer
+def _while_error_shown():
+    # エラー表示が出ている間にマウスが動いた想定
+    _during["modal"] = app.activeModalWidget() is not None
+    _during["topmost"] = bool(
+        app.activeModalWidget().windowFlags()
+        & Qt.WindowType.WindowStaysOnTopHint)
+    window._last_mouse_pos = QPoint(-100, -100)
+    window._mouse_moved(QPoint(10, 10))
+    _during["panel_visible"] = window.controls_panel.isVisible()
+    app.activeModalWidget().accept()
+_QTimer.singleShot(300, _while_error_shown)
+tvp.mc.show_error(window, tvp.APP_NAME, "エラー表示中")
+app.processEvents()
+check("エラー表示中はパネルを出さない・前面へ出さない",
+      (_during.get("modal"), _during.get("topmost"),
+       _during.get("panel_visible")),
+      (True, True, False))
+window._last_mouse_pos = QPoint(-100, -100)
+window._mouse_moved(QPoint(20, 20))
+check("エラー表示を閉じたらパネルは出る",
+      window.controls_panel.isVisible(), True)
+QTest.keyClick(window, Qt.Key.Key_Escape)
+app.processEvents()
+check("エラー確認後に全画面を抜けられる",
+      window._fullscreen, False)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)

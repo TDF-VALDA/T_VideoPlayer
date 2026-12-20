@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.17
+# T_VideoPlayer (TVP) v0.1.18
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -86,7 +86,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMenuBar,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -103,7 +102,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.17"
+VERSION = "0.1.18"
 BUILD_DATE = "2026-12-20"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
@@ -2017,7 +2016,7 @@ class MainWindow(mc.FamilyMainWindow):
     def set_input(self, path, keep_ab=False, resume_ms=None):
         problem = video_error(path)
         if problem:
-            QMessageBox.warning(self, APP_NAME, problem)
+            mc.show_error(self, APP_NAME, problem)
             self._set_status("開けませんでした。")
             return
         # 前の動画の続き位置を覚えてから切り替える
@@ -2487,22 +2486,32 @@ class MainWindow(mc.FamilyMainWindow):
             QPoint(0, self._central.height() - height))
         self.controls_panel.setGeometry(
             top_left.x(), top_left.y(), width, height)
-        # メニューが開いている間はパネルを前面へ出さない。
-        # マウス移動のたびに raise_() すると、ピッチ選択
-        # メニューがパネルの裏へ回って選べなくなる
-        # (2026-12-20 TDF指摘)
+        # メニューやモーダル窓 (エラー表示等) が開いている
+        # 間はパネルを前面へ出さない。マウス移動のたびに
+        # raise_() すると、ピッチ選択メニューやエラー表示が
+        # パネルの裏へ回って選べなく・気づけなくなる
+        # (メニュー: 2026-12-20 TDF指摘、エラー最前面:
+        # 2026-12-20 TDF決定)
         app = QApplication.instance()
-        if app is None or app.activePopupWidget() is None:
+        if app is None or (app.activePopupWidget() is None
+                           and app.activeModalWidget() is None):
             self.controls_panel.raise_()
 
     def _show_controls(self):
         if not self._fullscreen:
             return
+        # メニューやモーダル窓 (エラー表示等) が開いている
+        # 間はパネルを出したり前面へ出したりしない。出ている
+        # パネルはそのまま残し、消す判定は _hide_controls が
+        # 開いている間は先送りする
+        app = QApplication.instance()
+        if app is not None and (app.activePopupWidget() is not None
+                                or app.activeModalWidget()
+                                is not None):
+            return
         self._place_controls()
         self.controls_panel.show()
-        app = QApplication.instance()
-        if app is None or app.activePopupWidget() is None:
-            self.controls_panel.raise_()
+        self.controls_panel.raise_()
         self._hide_timer.start(3000)
 
     def _hide_controls(self):
@@ -2794,7 +2803,7 @@ class MainWindow(mc.FamilyMainWindow):
         if self._input_path:
             text += "\n" + self._input_path
         self._set_status("再生できませんでした。")
-        QMessageBox.warning(self, APP_NAME, text)
+        mc.show_error(self, APP_NAME, text)
 
     def changeEvent(self, event):
         super().changeEvent(event)
