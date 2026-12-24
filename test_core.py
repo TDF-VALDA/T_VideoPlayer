@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.18 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.19 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -126,7 +126,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.18")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.19")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
@@ -560,7 +560,9 @@ app.processEvents()
 check("全画面でOSD表示", (window._fullscreen,
                            window.osd_label.isVisible(),
                            window.osd_label.text()),
-      (True, True, "再生"))
+      (True, True, "再生\n" + tvp.time_display_text(
+          window._last_position, window.player.duration(),
+          window._time_remaining)))
 window.toggle_fullscreen()
 app.processEvents()
 window.player.pause()
@@ -876,14 +878,19 @@ app.processEvents()
 send_key_real(Qt.Key.Key_Right)
 check("全画面で→5秒+OSD",
       (window.player.position(), window.osd_label.isVisible(),
-       window.osd_label.text()), (6000, True, "早送り 5秒"))
+       window.osd_label.text()),
+      (6000, True, "早送り 5秒\n" + tvp.time_display_text(
+          6000, window.player.duration(),
+          window._time_remaining)))
 check("全画面でOSDの位置は映像の左上",
       window.osd_label.geometry().topLeft(),
       window.video.mapToGlobal(QPoint(16, 16)))
 send_key_real(Qt.Key.Key_Space)
 check("全画面でスペース再生+OSD",
-      (window.player.playbackState(), window.osd_label.text()),
-      (QMediaPlayer.PlaybackState.PlayingState, "再生"))
+      (window.player.playbackState(),
+       window.osd_label.text().split("\n")[0],
+       len(window.osd_label.text().split("\n"))),
+      (QMediaPlayer.PlaybackState.PlayingState, "再生", 2))
 send_key_real(Qt.Key.Key_Space)
 window.player.pause()
 send_key_real(Qt.Key.Key_Escape)

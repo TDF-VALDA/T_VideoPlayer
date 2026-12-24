@@ -102,8 +102,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.18"
-BUILD_DATE = "2026-12-20"
+VERSION = "0.1.19"
+BUILD_DATE = "2026-12-24"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
 # (2026-12-20 TDF命令)。初回・保存が無い時は50%
@@ -2262,13 +2262,44 @@ class MainWindow(mc.FamilyMainWindow):
 
     # --- 操作表示 (OSD) ---
 
+    def _osd_display_text(self, text):
+        """OSDに出す文字。全画面の時だけ文字の下に時間を付ける。
+
+        時間はシークバーの右と同じ表示 (現在時間/全体、または
+        残り時間/全体。切替状態をそのまま反映) で、表示時間も
+        文字と同じ約2秒 (2026-12-24 TDF決定)。通常画面は
+        従来通り文字だけ。位置は _last_position を使う:
+        早送り・巻き戻し直後は player.position() がまだ
+        移動前の値を返すことがあるため。
+        """
+        if not self._fullscreen:
+            return text
+        return "%s\n%s" % (text, time_display_text(
+            self._last_position, self.player.duration(),
+            self._time_remaining))
+
+    def _refresh_osd_text(self):
+        """表示中のOSDの文字を今の画面状態に合わせて作り直す。
+
+        全画面の出入りで時間の有無が変わるため。表示時間の
+        数え直しはしない。
+        """
+        base = getattr(self, "_osd_base_text", None)
+        if base is None or not self.osd_label.isVisible():
+            return
+        self.osd_label.setText(self._osd_display_text(base))
+        self.osd_label.adjustSize()
+        self._place_osd()
+
     def show_osd(self, text):
         """映像の左上に半透明で約2秒出す (2026-12-16)。
 
-        連続操作では表示を更新して2秒を数え直す。
+        連続操作では表示を更新して2秒を数え直す。全画面では
+        文字の下に時間も出す (2026-12-24 TDF決定)。
         """
         was_active = self.isActiveWindow()
-        self.osd_label.setText(text)
+        self._osd_base_text = text
+        self.osd_label.setText(self._osd_display_text(text))
         self.osd_label.adjustSize()
         self._place_osd()
         self.osd_label.show()
@@ -2436,6 +2467,8 @@ class MainWindow(mc.FamilyMainWindow):
         # マウスを動かすまでコントロールは出さない。
         # 入る前からマウスが動いていても同じ
         self.controls_panel.hide()
+        # 表示中のOSDがあれば全画面の形 (時間付き) にする
+        self._refresh_osd_text()
         self._show_cursor()
         self._last_mouse_pos = QCursor.pos()
         # カーソルも、止まったまま3秒で消える
@@ -2474,6 +2507,8 @@ class MainWindow(mc.FamilyMainWindow):
         self.activateWindow()
         index = self._root_layout.indexOf(self.status_label)
         self._root_layout.insertWidget(index, self.controls_panel)
+        # 表示中のOSDがあれば通常画面の形 (文字だけ) に戻す
+        self._refresh_osd_text()
 
     def _place_controls(self):
         # 全画面のコントロールを画面の下端に置く

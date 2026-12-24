@@ -1,4 +1,4 @@
-# TVP v0.1.18 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.19 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.18")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.19")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -506,8 +506,9 @@ QTest.mouseClick(window.rate_menu, Qt.MouseButton.LeftButton,
 app.processEvents()
 check("全画面でピッチ選択できる",
       (window.playback_rate, window.rate_btn.text(),
-       window.osd_label.text()),
-      (1.5, "ピッチ1.5x", "ピッチ：1.5x"))
+       window.osd_label.text().split("\n")[0],
+       "\n" in window.osd_label.text()),
+      (1.5, "ピッチ1.5x", "ピッチ：1.5x", True))
 check("選択後はメニューが閉じる",
       window.rate_menu.isVisible(), False)
 # 閉じたら通常の3秒消去に戻る
@@ -736,6 +737,105 @@ QTest.keyClick(window, Qt.Key.Key_Escape)
 app.processEvents()
 check("エラー確認後に全画面を抜けられる",
       window._fullscreen, False)
+
+
+# v0.1.19: 全画面の操作表示 (OSD) は文字の下に時間も出す
+# (2026-12-24 TDF決定)。全部の操作が対象、時間はシークバー
+# 右と同じ表示 (現在/残り切替を反映)、表示時間は文字と同じ
+# 約2秒で一緒に消え、繰り返し操作で延びる。通常画面は従来通り
+import re as _re
+_time_re = _re.compile(r"^-?\d+:\d\d:\d\d / \d+:\d\d:\d\d$")
+def osd_lines():
+    return window.osd_label.text().split("\n")
+tvp.STORE.set("resume_positions", tvp.resume_remove(
+    tvp.STORE.get("resume_positions"), VIDEO))
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading
+         and window.player.playbackState()
+         == QMediaPlayer.PlaybackState.PlayingState)
+window.volume_slider.setValue(50); app.processEvents()
+window.audio.setVolume(0)
+if window._time_remaining:
+    QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
+    app.processEvents()
+# 通常画面: 一時停止OSDは文字だけ (時間なし)
+QTest.keyClick(window, Qt.Key.Key_Space); app.processEvents()
+check("通常画面OSDは文字だけ",
+      (window._fullscreen, osd_lines()), (False, ["一時停止"]))
+_normal_osd_h = window.osd_label.height()
+# 先頭へ戻してから全画面へ (位置を決定的にする)
+QTest.keyClick(window, Qt.Key.Key_Left); app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+check("全画面に入れる (OSD時間確認)", window._fullscreen, True)
+# 早送り: 文字の下に現在時間/全体
+QTest.keyClick(window, Qt.Key.Key_Right); app.processEvents()
+_lines = osd_lines()
+check("全画面早送りOSDに時間",
+      (_lines[0], len(_lines),
+       _lines[1] if len(_lines) > 1 else "",
+       bool(_time_re.match(_lines[1])) if len(_lines) > 1 else False),
+      ("早送り 5秒", 2,
+       tvp.time_display_text(5000, window.player.duration(), False),
+       True))
+check("時間付きOSDは2行分の高さ",
+      window.osd_label.height() > _normal_osd_h, True)
+# 再生・一時停止・ボリュームも時間付き
+QTest.keyClick(window, Qt.Key.Key_Space); app.processEvents()
+_lines = osd_lines()
+check("全画面再生OSDに時間",
+      (_lines[0], len(_lines),
+       bool(_time_re.match(_lines[1])) if len(_lines) > 1 else False),
+      ("再生", 2, True))
+QTest.keyClick(window, Qt.Key.Key_Space); app.processEvents()
+_lines = osd_lines()
+check("全画面一時停止OSDに時間",
+      (_lines[0], len(_lines),
+       bool(_time_re.match(_lines[1])) if len(_lines) > 1 else False),
+      ("一時停止", 2, True))
+QTest.keyClick(window, Qt.Key.Key_Up); app.processEvents()
+window.audio.setVolume(0)
+_lines = osd_lines()
+check("全画面ボリュームOSDに時間",
+      (_lines[0], len(_lines),
+       bool(_time_re.match(_lines[1])) if len(_lines) > 1 else False),
+      ("ボリューム：55%", 2, True))
+# 表示時間は文字と同じ約2秒。繰り返し操作で延び、一緒に消える
+QTest.qWait(1500); app.processEvents()
+check("OSDは1.5秒後も表示中", window.osd_label.isVisible(), True)
+QTest.keyClick(window, Qt.Key.Key_Down); app.processEvents()
+window.audio.setVolume(0)
+QTest.qWait(1500); app.processEvents()
+check("繰り返し操作でOSD表示が延びる",
+      (window.osd_label.isVisible(), osd_lines()[0]),
+      (True, "ボリューム：50%"))
+QTest.qWait(1200); app.processEvents()
+check("OSDは約2秒で時間ごと消える",
+      window.osd_label.isVisible(), False)
+# 残り時間切替を反映する: 通常画面で時間表示を実クリックして
+# 残り時間にし、全画面の巻き戻しOSDが - 付きになること
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("時間表示が残り時間に切り替わる",
+      (window._time_remaining,
+       window.time_label.text().startswith("-")), (True, True))
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_Left); app.processEvents()
+_lines = osd_lines()
+check("全画面巻き戻しOSDは残り時間表示",
+      (_lines[0], len(_lines),
+       _lines[1].startswith("-") if len(_lines) > 1 else False,
+       bool(_time_re.match(_lines[1])) if len(_lines) > 1 else False),
+      ("巻き戻し 5秒", 2, True, True))
+# 表示中に全画面を抜けたら文字だけに戻る (通常画面は従来通り)
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+check("全画面を抜けたらOSDは文字だけ",
+      (window._fullscreen, osd_lines()), (False, ["巻き戻し 5秒"]))
+# 切替を現在時間へ戻す (設定を元に戻す)
+QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("時間表示を現在時間へ戻す", window._time_remaining, False)
+window.audio.setVolume(0)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)
