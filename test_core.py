@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.20 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.21 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -126,7 +126,7 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.20")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.21")
 check("transport labels",
       [b.text() for b in window.transport_btns],
       ["5秒戻る", "1秒戻る", "1フレーム戻る", "",
@@ -148,14 +148,14 @@ def _center(widget):
 check("全画面ボタンなし", hasattr(window, "fullscreen_btn"), False)
 _px, _py = _center(window.play_btn)
 for _name, _btn, _want in [
-    ("5S戻しの位置", window.back5_btn, (-154, 0)),
-    ("1S戻しの位置", window.back1_btn, (-82, 0)),
-    ("1S送りの位置", window.fwd1_btn, (82, 0)),
-    ("5S送りの位置", window.fwd5_btn, (154, 0)),
-    ("1F戻しの位置", window.frame_back_btn, (-82, 51)),
+    ("5S戻しの位置", window.back5_btn, (-121, 0)),
+    ("1S戻しの位置", window.back1_btn, (-71, 0)),
+    ("1S送りの位置", window.fwd1_btn, (71, 0)),
+    ("5S送りの位置", window.fwd5_btn, (121, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-50, 51)),
     ("停止の位置", window.stop_btn, (0, 51)),
-    ("1F送りの位置", window.frame_fwd_btn, (82, 51)),
-    ("ピッチの位置", window.rate_btn, (-78, 102)),
+    ("1F送りの位置", window.frame_fwd_btn, (50, 51)),
+    ("ピッチの位置", window.rate_btn, (-75, 102)),
 ]:
     _cx, _cy = _center(_btn)
     check(_name, (_cx - _px, _cy - _py), _want)

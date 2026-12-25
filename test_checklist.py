@@ -1,4 +1,4 @@
-# TVP v0.1.20 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.21 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.20")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.21")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -321,17 +321,44 @@ px, py = center(window.play_btn)
 # 案Z3: 上段 ◀5S ◀1S 再生 1S▶ 5S▶、2段目 ◀1F 停止 1F▶、
 # 下段ピッチ・A・B・解除。再生中心からの差を照合する
 for name, btn, want in [
-    ("5S戻しの位置", window.back5_btn, (-154, 0)),
-    ("1S戻しの位置", window.back1_btn, (-82, 0)),
-    ("1S送りの位置", window.fwd1_btn, (82, 0)),
-    ("5S送りの位置", window.fwd5_btn, (154, 0)),
-    ("1F戻しの位置", window.frame_back_btn, (-82, 51)),
+    ("5S戻しの位置", window.back5_btn, (-121, 0)),
+    ("1S戻しの位置", window.back1_btn, (-71, 0)),
+    ("1S送りの位置", window.fwd1_btn, (71, 0)),
+    ("5S送りの位置", window.fwd5_btn, (121, 0)),
+    ("1F戻しの位置", window.frame_back_btn, (-50, 51)),
     ("停止の位置", window.stop_btn, (0, 51)),
-    ("1F送りの位置", window.frame_fwd_btn, (82, 51)),
-    ("ピッチの位置", window.rate_btn, (-78, 102)),
+    ("1F送りの位置", window.frame_fwd_btn, (50, 51)),
+    ("ピッチの位置", window.rate_btn, (-75, 102)),
 ]:
     cx, cy = center(btn)
     check(name, (cx - px, cy - py), want)
+# ボタンの間は差し替え前と同じ感じ (2026-12-26 TDF命令):
+# 隣同士8px、再生の両脇24px、下段も8px、解除からVol.まで12px
+def _gap(left_btn, right_btn):
+    return (right_btn.mapTo(window, right_btn.rect().topLeft()).x()
+            - left_btn.mapTo(window, left_btn.rect().topLeft()).x()
+            - left_btn.width())
+check("上段の間隔 (8/24/24/8)",
+      [_gap(window.back5_btn, window.back1_btn),
+       _gap(window.back1_btn, window.play_btn),
+       _gap(window.play_btn, window.fwd1_btn),
+       _gap(window.fwd1_btn, window.fwd5_btn)], [8, 24, 24, 8])
+check("2段目の間隔 (8/8)",
+      [_gap(window.frame_back_btn, window.stop_btn),
+       _gap(window.stop_btn, window.frame_fwd_btn)], [8, 8])
+check("下段の間隔 (8/8/8) と解除からVol.まで12",
+      [_gap(window.rate_btn, window.ab_a_btn),
+       _gap(window.ab_a_btn, window.ab_b_btn),
+       _gap(window.ab_b_btn, window.ab_clear_btn),
+       _gap(window.ab_clear_btn, window.volume_label)],
+      [8, 8, 8, 12])
+check("段の中心がそろう (上段・2段目・下段)",
+      [center(window.back5_btn)[0] + center(window.fwd5_btn)[0],
+       center(window.frame_back_btn)[0]
+       + center(window.frame_fwd_btn)[0],
+       center(window.rate_btn)[0] - 46
+       + center(window.ab_clear_btn)[0] + 21],
+      [2 * px, 2 * px, 2 * px])
 for name, btn, want in [
     ("送りボタン大きさ", window.back5_btn, (42, 38)),
     ("停止ボタン大きさ", window.stop_btn, (42, 38)),

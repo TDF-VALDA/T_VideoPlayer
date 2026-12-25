@@ -102,7 +102,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.20"
+VERSION = "0.1.21"
 BUILD_DATE = "2026-12-26"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
@@ -1485,11 +1485,13 @@ VOLUME_SLIDER_STYLE = (
 
 
 class ControlsArea(QWidget):
-    """再生まわりと下段を案Z3の絵の座標通りに置く場所。
+    """再生まわりと下段を決まった配置通りに置く場所。
 
-    2026-12-17 TDF決定 (layout_z3.png)。相対位置は絵の
-    通りで、全体は窓の中心から左へ8px寄せる。幅が
-    変わっても相対位置は変えず、中心だけ追随する。
+    段構成は2026-12-17 TDF決定 (layout_z3.png)。ボタン絵の
+    差し替え (2026-12-25) 後、間は差し替え前と同じ感じに
+    詰めた (2026-12-26 TDF命令)。全体は窓の中心から左へ
+    8px寄せた中心に合わせる。幅が変わっても相対位置は
+    変えず、中心だけ追随する。
     高さは186px固定 (上段52+隙間6+2段目38+隙間14+
     下段36+A-B時間30+下余白10)。
     """
@@ -1514,31 +1516,37 @@ class ControlsArea(QWidget):
             return
         w = self._widgets
         cx = self.width() // 2 - 8
-        x0 = cx - 186
-        # 上段: 5S 1S 再生 1S 5S (記号ボタン42px幅。
-        # 中心位置は案Z3の絵のままで、すき間が広がる)
-        w["back5"].move(x0 + 11, 7)
-        w["back1"].move(x0 + 83, 7)
+        # ボタンの間は差し替え前と同じ感じに詰める
+        # (2026-12-26 TDF命令)。差し替え前 (ボタン64px幅
+        # 時代) の実測は、隣同士8px、再生の両脇24px。
+        # 記号ボタン42px幅でも同じすき間にし、段ごとに
+        # 中央揃えする。全体は窓の中心から左へ8px寄せた
+        # 中心 (cx) に合わせ、Vol.分だけ右が重い分を均す。
+        # 上段: 5S 1S 再生 1S 5S (全体284px)
+        w["back5"].move(cx - 142, 7)
+        w["back1"].move(cx - 92, 7)
         w["play"].move(cx - 26, 0)
-        w["fwd1"].move(cx + 61, 7)
-        w["fwd5"].move(cx + 133, 7)
-        # 2段目: 1F 停止 1F
-        w["frame_back"].move(cx - 103, 58)
+        w["fwd1"].move(cx + 50, 7)
+        w["fwd5"].move(cx + 100, 7)
+        # 2段目: 1F 停止 1F (全体142px、間隔8px)
+        w["frame_back"].move(cx - 71, 58)
         w["stop"].move(cx - 21, 58)
-        w["frame_fwd"].move(cx + 61, 58)
-        # 下段: ピッチ A B 解除 (中心は案Z3のまま)
-        rx = cx - 130
-        w["rate"].move(rx + 6, 110)
-        w["ab_a"].move(rx + 111, 110)
-        w["ab_b"].move(rx + 159, 110)
-        w["ab_clear"].move(rx + 213, 110)
-        # Vol. と音量縦バーは解除の右。Vol.の上端は
+        w["frame_fwd"].move(cx + 29, 58)
+        # 下段: ピッチ A B 解除 (全体242px、間隔8px。
+        # 中心は2段目と同じ cx)
+        rx = cx - 121
+        w["rate"].move(rx, 110)
+        w["ab_a"].move(rx + 100, 110)
+        w["ab_b"].move(rx + 150, 110)
+        w["ab_clear"].move(rx + 200, 110)
+        # Vol. と音量縦バーは解除の右。解除の右端から
+        # ラベルまで12px (差し替え前と同じ)。Vol.の上端は
         # 停止ボタンの上端、バーの下端は解除ボタンの下端
-        vol_cx = cx + 160
+        vol_cx = cx + 151
         w["volume_label"].setGeometry(vol_cx - 18, 58, 36, 17)
         w["volume_slider"].setGeometry(vol_cx - 12, 75, 24, 71)
         # A-B時間は下段の下、同じ中心に緑で
-        w["ab_label"].setGeometry(rx, 146, 260, 30)
+        w["ab_label"].setGeometry(rx, 146, 242, 30)
 
 
 class MainWindow(mc.FamilyMainWindow):
