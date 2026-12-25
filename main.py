@@ -69,9 +69,9 @@ def _enable_bundled_multimedia():
 _enable_bundled_multimedia()
 
 from PySide6.QtCore import (
-    QEvent, QPoint, QPointF, QRect, Qt, QTimer, QUrl)
+    QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QCursor, QPainter, QPen, QPolygonF)
+    QColor, QCursor, QFont, QPainter, QPen, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -102,8 +102,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.19"
-BUILD_DATE = "2026-12-24"
+VERSION = "0.1.20"
+BUILD_DATE = "2026-12-26"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
 # (2026-12-20 TDF命令)。初回・保存が無い時は50%
@@ -112,6 +112,10 @@ DEFAULT_VOLUME = 50
 # (2026-12-15 TDF指示)。ピッチ補正は有効にする
 PLAYBACK_RATES = (0.25, 0.5, 1.0, 1.25, 1.5, 1.75, 2.0)
 DEFAULT_PLAYBACK_RATE = 1.0
+# ボタンの絵はHVE案Dに統一 (2026-12-25 TDF決定)。
+# 記号ボタンは42px幅、ピッチは一番長い表示が入る92px
+ICON_BUTTON_WIDTH = 42
+RATE_BUTTON_WIDTH = 92
 
 
 def format_playback_rate(rate):
@@ -1190,14 +1194,18 @@ class PlayButton(QPushButton):
         super().__init__("")
         self._playing = False
         self.setFixedSize(52, 52)
-        self.setToolTip("再生")
+        self.setToolTip("再生 (スペース)")
         self.setAccessibleName("再生")
+        # 押せない時でもバルーンを出す (動画を開く前でも
+        # 何のボタンか分かるように。同種全部同じ形)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
 
     def set_playing(self, playing):
         """再生中かどうかで印と読み上げ名を切り替える。"""
         self._playing = bool(playing)
         name = "一時停止" if self._playing else "再生"
-        self.setToolTip(name)
+        self.setToolTip(name + " (スペース)")
         self.setAccessibleName(name)
         self.update()
 
@@ -1255,11 +1263,17 @@ class ControlButton(QPushButton):
     ボタンの中心に来るよう描くので、フォントが
     変わっても見た目が中央になる。
     色は layout_l の絵から引き継いだ濃い青灰色に明るい縁。
+    バルーン (ツールチップ) は押せない状態でも出す
+    (HVE案Dと同じ形。動画を開く前でも何のボタンか
+    分かるように、同種全部同じ形)。
     """
 
-    def __init__(self, text):
+    def __init__(self, text, accent=None):
         super().__init__(text)
         self._hover = False
+        self._accent = accent
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
 
     def enterEvent(self, event):
         self._hover = True
@@ -1271,16 +1285,16 @@ class ControlButton(QPushButton):
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    def _colors(self):
         if not self.isEnabled():
             fill = QColor(43, 48, 56)
             edge = QColor(86, 94, 106)
-            text_color = QColor(154, 162, 174)
-        elif self.isDown():
+            text_color = (QColor(220, 90, 90)
+                          if self._accent == "red"
+                          else QColor(154, 162, 174))
+        elif self.isDown() or self.isChecked():
             fill = QColor(42, 48, 56)
-            edge = QColor(120, 130, 148)
+            edge = QColor(150, 200, 230)
             text_color = QColor(240, 240, 240)
         elif self._hover:
             fill = QColor(61, 68, 80)
@@ -1290,10 +1304,11 @@ class ControlButton(QPushButton):
             fill = QColor(52, 58, 68)
             edge = QColor(120, 130, 148)
             text_color = QColor(240, 240, 240)
-        painter.setPen(QPen(edge, 2))
-        painter.setBrush(fill)
-        painter.drawRoundedRect(
-            self.rect().adjusted(1, 1, -1, -1), 10, 10)
+        if self._accent == "red" and self.isEnabled():
+            text_color = QColor(255, 90, 90)
+        return fill, edge, text_color
+
+    def _draw_content(self, painter, text_color):
         # 文字は字形の実寸の中心をボタンの中心に合わせる
         painter.setPen(text_color)
         painter.setFont(self.font())
@@ -1302,6 +1317,16 @@ class ControlButton(QPushButton):
         x = (self.width() - tight.width()) / 2 - tight.x()
         y = (self.height() - tight.height()) / 2 - tight.y()
         painter.drawText(QPointF(x, y), self.text())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill, edge, text_color = self._colors()
+        painter.setPen(QPen(edge, 2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(
+            self.rect().adjusted(1, 1, -1, -1), 10, 10)
+        self._draw_content(painter, text_color)
         # フォーカスがある時は内側に点線の枠を出す
         if self.hasFocus():
             painter.setPen(QPen(QColor(220, 255, 230), 1,
@@ -1310,6 +1335,120 @@ class ControlButton(QPushButton):
             painter.drawRoundedRect(
                 self.rect().adjusted(4, 4, -4, -4), 8, 8)
         painter.end()
+
+
+class IconButton(ControlButton):
+    """案Dの記号ボタン (HVEと統一、2026-12-25 TDF決定)。
+
+    記号+右下の小さい数字/文字でコンパクトにしつつ
+    分かりやすくする。絵はHVE v0.1.20の実装通り:
+    5秒=三角3つ+5、1秒=三角2つ+1、1F=縦棒+三角+F、
+    A/B=緑のリピート矢印+文字、解除=円に斜線。
+    停止はHVEに無いボタンなので■のみ (2026-12-25
+    TDF決定)。小さい数字/文字は文字サイズ設定に依らず
+    固定の大きさで描く (ボタン幅が固定のため)。
+    text() は読み上げ・識別用の名前で、そのままでは
+    描かない (A/Bの文字だけ描く)。
+    """
+
+    def __init__(self, kind, text, badge="", accent=None):
+        super().__init__(text, accent=accent)
+        self.kind = kind
+        self.badge = badge
+        self.setAccessibleName(text)
+
+    def _triangle(self, painter, cx, cy, half_w, half_h,
+                  direction, color):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        if direction < 0:
+            points = [QPointF(cx + half_w, cy - half_h),
+                      QPointF(cx + half_w, cy + half_h),
+                      QPointF(cx - half_w, cy)]
+        else:
+            points = [QPointF(cx - half_w, cy - half_h),
+                      QPointF(cx - half_w, cy + half_h),
+                      QPointF(cx + half_w, cy)]
+        painter.drawPolygon(QPolygonF(points))
+
+    def _draw_content(self, painter, text_color):
+        kind = self.kind
+        w = self.width()
+        h = self.height()
+        cx = w / 2.0
+        cy = h / 2.0
+        enabled = self.isEnabled()
+        main = text_color
+        green = (QColor(80, 220, 130) if enabled
+                 else QColor(90, 140, 110))
+        red = (QColor(255, 80, 80) if enabled
+               else QColor(220, 90, 90))
+        amber = (QColor(240, 180, 40) if enabled
+                 else QColor(170, 140, 80))
+        if kind in ("back5", "back1", "fwd1", "fwd5"):
+            direction = -1 if kind.startswith("back") else 1
+            count = 3 if kind.endswith("5") else 2
+            # 三角を少し重ねて並べ、数は大きさ (5>1) を表す
+            step = 9.0
+            start = cx - step * (count - 1) / 2.0 - 2
+            for i in range(count):
+                self._triangle(painter, start + step * i,
+                               cy - 2, 6, 9, direction, main)
+        elif kind in ("frame_back", "frame_fwd"):
+            direction = -1 if kind == "frame_back" else 1
+            # 縦棒+三角 (Premiere/DaVinciの1Fの形)
+            bar_x = cx + 9 * direction - 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(main)
+            painter.drawRect(QRectF(bar_x - 2, cy - 11, 4, 18))
+            self._triangle(painter, cx - 4 * direction,
+                           cy - 2, 7, 9, direction, main)
+        elif kind == "stop":
+            # 停止は■のみ (2026-12-25 TDF決定)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(main)
+            painter.drawRect(QRectF(cx - 9, cy - 9, 18, 18))
+        elif kind in ("ab_a", "ab_b"):
+            # 緑のリピート矢印 (円弧+矢じり) とA/Bの文字
+            painter.setPen(QPen(green, 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawArc(QRectF(cx - 13, cy - 13, 26, 26),
+                            30 * 16, 300 * 16)
+            self._triangle(painter, cx + 13, cy - 7, 5, 5, 1,
+                           green)
+            font = QFont(self.font())
+            font.setPointSize(13)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(main)
+            metrics = painter.fontMetrics()
+            tight = metrics.tightBoundingRect(self.text())
+            painter.drawText(
+                QPointF((w - tight.width()) / 2 - tight.x(),
+                        (h - tight.height()) / 2 - tight.y()),
+                self.text())
+        elif kind == "ab_clear":
+            # 円に赤い斜線 (解除)
+            painter.setPen(QPen(main, 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QRectF(cx - 11, cy - 11, 22, 22))
+            painter.setPen(QPen(red, 3))
+            painter.drawLine(QPointF(cx - 9, cy + 9),
+                             QPointF(cx + 9, cy - 9))
+        # 右下の小さい数字/文字 (案Dの要)。固定の大きさ
+        if self.badge:
+            font = QFont(self.font())
+            font.setPointSize(8)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(amber)
+            metrics = painter.fontMetrics()
+            tight = metrics.tightBoundingRect(self.badge)
+            painter.drawText(
+                QPointF(w - 4 - tight.width() - tight.x(),
+                        h - 3 - tight.height() - tight.y()),
+                self.badge)
+
 
 # シークバーは太く、進んだ分は緑、つまみは白い楕円
 SEEK_SLIDER_STYLE = (
@@ -1376,22 +1515,23 @@ class ControlsArea(QWidget):
         w = self._widgets
         cx = self.width() // 2 - 8
         x0 = cx - 186
-        # 上段: ◀5S ◀1S 再生 1S▶ 5S▶
-        w["back5"].move(x0, 7)
-        w["back1"].move(x0 + 72, 7)
+        # 上段: 5S 1S 再生 1S 5S (記号ボタン42px幅。
+        # 中心位置は案Z3の絵のままで、すき間が広がる)
+        w["back5"].move(x0 + 11, 7)
+        w["back1"].move(x0 + 83, 7)
         w["play"].move(cx - 26, 0)
-        w["fwd1"].move(cx + 50, 7)
-        w["fwd5"].move(cx + 122, 7)
-        # 2段目: ◀1F 停止 1F▶
-        w["frame_back"].move(cx - 114, 58)
-        w["stop"].move(cx - 42, 58)
-        w["frame_fwd"].move(cx + 50, 58)
-        # 下段: ピッチ A B 解除 (2段目と同じ中心)
+        w["fwd1"].move(cx + 61, 7)
+        w["fwd5"].move(cx + 133, 7)
+        # 2段目: 1F 停止 1F
+        w["frame_back"].move(cx - 103, 58)
+        w["stop"].move(cx - 21, 58)
+        w["frame_fwd"].move(cx + 61, 58)
+        # 下段: ピッチ A B 解除 (中心は案Z3のまま)
         rx = cx - 130
-        w["rate"].move(rx, 110)
-        w["ab_a"].move(rx + 112, 110)
-        w["ab_b"].move(rx + 160, 110)
-        w["ab_clear"].move(rx + 208, 110)
+        w["rate"].move(rx + 6, 110)
+        w["ab_a"].move(rx + 111, 110)
+        w["ab_b"].move(rx + 159, 110)
+        w["ab_clear"].move(rx + 213, 110)
         # Vol. と音量縦バーは解除の右。Vol.の上端は
         # 停止ボタンの上端、バーの下端は解除ボタンの下端
         vol_cx = cx + 160
@@ -1658,24 +1798,36 @@ class MainWindow(mc.FamilyMainWindow):
         # レイアウトは案Z3 (2026-12-17 TDF決定)。
         # 送り2段 (再生は上段、停止は2段目)、下段1列。
         # ボタン全体は v0.1.6 で小さくした (TDF決定)
-        self.back5_btn = ControlButton("◀ 5S")
+        # ボタンの絵はHVE案Dに統一 (2026-12-25 TDF決定)。
+        # バルーンは操作名+キーで、同種全部に付ける。
+        # キーはTVPの割り当て (左右単独で5秒、Shiftで1秒、
+        # , . で1F)
+        self.back5_btn = IconButton("back5", "5秒戻る", badge="5")
+        self.back5_btn.setToolTip("5秒戻る (← / Ctrl+←)")
         self.back5_btn.clicked.connect(lambda: self.step_seconds(-5000))
-        self.back1_btn = ControlButton("◀ 1S")
+        self.back1_btn = IconButton("back1", "1秒戻る", badge="1")
+        self.back1_btn.setToolTip("1秒戻る (Shift+←)")
         self.back1_btn.clicked.connect(lambda: self.step_seconds(-1000))
-        self.frame_back_btn = ControlButton("◀ 1F")
+        self.frame_back_btn = IconButton(
+            "frame_back", "1フレーム戻る", badge="F")
+        self.frame_back_btn.setToolTip("1フレーム戻る (,)")
         self.frame_back_btn.clicked.connect(lambda: self.step_frame(-1))
         self.play_btn = PlayButton()
         self.play_btn.clicked.connect(self.toggle_play)
         # 全画面ボタンは置かない (2026-12-17 TDF決定、案Z3)。
         # 全画面はダブルクリック・F11・Alt+Enter、戻るのは
         # ダブルクリック・Esc・F11・Alt+Enter
-        # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)
-        self.stop_btn = ControlButton("■ 停止")
+        # 停止: 止めて頭に戻り、続き位置を消す (2026-12-16)。
+        # 絵は■のみ (2026-12-25 TDF決定)
+        self.stop_btn = IconButton("stop", "停止")
+        self.stop_btn.setToolTip("停止 (頭に戻る)")
         self.stop_btn.clicked.connect(self.stop_playback)
-        # ピッチボタンは下段1列の2番目。
-        # 表記は絵の通り「ピッチ1.0x」形式 (2026-12-17 案Z3、▼なし)
-        self.rate_btn = ControlButton("ピッチ1.0x")
-        self.rate_btn.setToolTip("再生速度")
+        # ピッチボタンは下段1列の2番目。案Dでは値だけ
+        # 「1.0x」と出し (▼なし)、幅は一番長い表示
+        # (0.25x/1.25x/1.75x) が入る92pxにする
+        self.rate_btn = ControlButton("1.0x")
+        self.rate_btn.setToolTip("ピッチ (再生速度) 1.0x")
+        self.rate_btn.setAccessibleName("ピッチ (再生速度)")
         self.rate_menu = QMenu(self.rate_btn)
         # 全画面の操作パネルは最前面の別窓なので、ピッチ選択
         # メニューにも最前面指定を付けないと、パネルの裏に出て
@@ -1694,20 +1846,24 @@ class MainWindow(mc.FamilyMainWindow):
                 lambda _checked=False, r=rate: self.set_playback_rate(r))
             self.rate_actions[rate] = action
         self.rate_btn.setMenu(self.rate_menu)
-        self.frame_fwd_btn = ControlButton("1F ▶")
+        self.frame_fwd_btn = IconButton(
+            "frame_fwd", "1フレーム進む", badge="F")
+        self.frame_fwd_btn.setToolTip("1フレーム進む (.)")
         self.frame_fwd_btn.clicked.connect(lambda: self.step_frame(1))
-        self.fwd1_btn = ControlButton("1S ▶")
+        self.fwd1_btn = IconButton("fwd1", "1秒進む", badge="1")
+        self.fwd1_btn.setToolTip("1秒進む (Shift+→)")
         self.fwd1_btn.clicked.connect(lambda: self.step_seconds(1000))
-        self.fwd5_btn = ControlButton("5S ▶")
+        self.fwd5_btn = IconButton("fwd5", "5秒進む", badge="5")
+        self.fwd5_btn.setToolTip("5秒進む (→ / Ctrl+→)")
         self.fwd5_btn.clicked.connect(lambda: self.step_seconds(5000))
         # A-Bリピート (2026-12-16 TDF決定)
-        self.ab_a_btn = ControlButton("A")
-        self.ab_a_btn.setToolTip("今の位置をリピートの始点にする")
+        self.ab_a_btn = IconButton("ab_a", "A")
+        self.ab_a_btn.setToolTip("今の位置をリピートの始点Aにする")
         self.ab_a_btn.clicked.connect(lambda: self.set_ab_point("A"))
-        self.ab_b_btn = ControlButton("B")
-        self.ab_b_btn.setToolTip("今の位置をリピートの終点にする")
+        self.ab_b_btn = IconButton("ab_b", "B")
+        self.ab_b_btn.setToolTip("今の位置をリピートの終点Bにする")
         self.ab_b_btn.clicked.connect(lambda: self.set_ab_point("B"))
-        self.ab_clear_btn = ControlButton("解除")
+        self.ab_clear_btn = IconButton("ab_clear", "解除")
         self.ab_clear_btn.setToolTip("リピート区間を解除する")
         self.ab_clear_btn.clicked.connect(self.clear_ab)
         self.transport_btns = [
@@ -1719,20 +1875,20 @@ class MainWindow(mc.FamilyMainWindow):
         ]
         for btn in self.transport_btns:
             btn.setEnabled(False)
-        # 大きさは案Z3の絵の通り。送り 64x38、停止 84x38、
-        # 再生 52、ピッチ 104x36、A・B 40x36、解除 52x36
+        # 大きさは案Dの絵の通り。記号ボタン42px幅で統一、
+        # 再生52の丸、ピッチは一番長い表示が入る92px。
+        # 中心位置は案Z3のままで、すき間が広がる
         for btn in (self.back5_btn, self.back1_btn,
                     self.frame_back_btn, self.frame_fwd_btn,
-                    self.fwd1_btn, self.fwd5_btn):
-            btn.setFixedSize(64, 38)
-        self.stop_btn.setFixedSize(84, 38)
-        self.rate_btn.setFixedSize(104, 36)
-        self.ab_a_btn.setFixedSize(40, 36)
-        self.ab_b_btn.setFixedSize(40, 36)
-        self.ab_clear_btn.setFixedSize(52, 36)
+                    self.fwd1_btn, self.fwd5_btn, self.stop_btn):
+            btn.setFixedSize(ICON_BUTTON_WIDTH, 38)
+        self.rate_btn.setFixedSize(RATE_BUTTON_WIDTH, 36)
+        self.ab_a_btn.setFixedSize(ICON_BUTTON_WIDTH, 36)
+        self.ab_b_btn.setFixedSize(ICON_BUTTON_WIDTH, 36)
+        self.ab_clear_btn.setFixedSize(ICON_BUTTON_WIDTH, 36)
 
         # 配置は案Z3 (2026-12-17 TDF決定、layout_z3.png)。
-        # 上段 ◀5S ◀1S 再生 1S▶ 5S▶、2段目 ◀1F 停止 1F▶、
+        # 上段 5S 1S 再生 1S 5S、2段目 1F 停止 1F、
         # 下段にピッチ・A・B・解除、解除の右にVol.と音量
         # 縦バー、その下中央にA-B時間表示。全体は左へ8px
         self.volume_label = QLabel("Vol.")
@@ -2149,6 +2305,14 @@ class MainWindow(mc.FamilyMainWindow):
             self._hide_loading()
             self._clear_resume()
             self._set_status("終了しました。")
+            # 全画面で再生終了したら、全画面を抜けて入る前の
+            # ウィンドウサイズ・位置に戻す (2026-12-26 TDF命令)。
+            # _exit_fullscreen が入る前の形へ戻す。停止ボタンは
+            # ここを通らないので従来通り全画面のまま。
+            # A-Bリピート中は終点で始点へ戻るため、ここには
+            # 来ない (区間外で最後まで行った場合は対象)
+            if self._fullscreen:
+                self._exit_fullscreen()
         elif action == "error":
             self._hide_loading()
             self._set_status("再生できませんでした。")
@@ -2789,7 +2953,9 @@ class MainWindow(mc.FamilyMainWindow):
             return
         self.playback_rate = rate
         self.player.setPlaybackRate(rate)
-        self.rate_btn.setText("ピッチ" + format_playback_rate(rate))
+        self.rate_btn.setText(format_playback_rate(rate))
+        self.rate_btn.setToolTip(
+            "ピッチ (再生速度) " + format_playback_rate(rate))
         for r, action in self.rate_actions.items():
             action.setChecked(r == rate)
         # 速度の表示は「ピッチ：1.5x」の形 (2026-12-16 TDF指定)

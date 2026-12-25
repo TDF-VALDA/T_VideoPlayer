@@ -102,8 +102,16 @@ app.processEvents()
 window._show_controls()
 window.show_osd("早送り 5秒")
 app.processEvents()
-grab_with_osd().save(
-    os.path.join(BASE, "shots", "03-fullscreen.png"))
+# 全画面パネルは別窓なので、窓の画像の下端へ合成する
+_fs_image = grab_with_osd()
+_panel_image = window.controls_panel.grab().toImage()
+_painter = QPainter(_fs_image)
+_painter.drawImage(
+    0, _fs_image.height() - _panel_image.height(), _panel_image)
+_painter.end()
+_fs_image.save(os.path.join(BASE, "shots", "03-fullscreen.png"))
+_fs_image.save(os.path.join(
+    BASE, "shots", "08-fullscreen-panel.png"))
 window.toggle_fullscreen()
 app.processEvents()
 

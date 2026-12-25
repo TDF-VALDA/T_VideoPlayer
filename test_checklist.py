@@ -1,4 +1,4 @@
-# TVP v0.1.19 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.20 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.19")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.20")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -69,14 +69,14 @@ QTest.keyClick(window, Qt.Key.Key_Down); app.processEvents()
 check("音量を50%へ戻す", window.volume_slider.value(), 50)
 window.audio.setVolume(0)
 check("速度1.0から", window.playback_rate, 1.0)
-check("速度表示", [b.text() for b in window.transport_btns][8], "ピッチ1.0x")
+check("速度表示", [b.text() for b in window.transport_btns][8], "1.0x")
 menus = {a.text(): [x.text() for x in a.menu().actions()] for a in window.menuBar().actions() if a.menu()}
 check("メニュー構成", list(menus), ["ファイル", "表示", "設定"])
 check("表示メニューは情報のみ(字幕なし)", menus["表示"], ["情報"])
 btn_texts = [b.text() for b in window.findChildren(QPushButton)]
 check("字幕ボタンなし", any("字幕" in t for t in btn_texts), False)
 check("再生列の並び", [b.text() for b in window.transport_btns],
-      ["◀ 5S","◀ 1S","◀ 1F","","1F ▶","1S ▶","5S ▶","■ 停止","ピッチ1.0x","A","B","解除"])
+      ["5秒戻る","1秒戻る","1フレーム戻る","","1フレーム進む","1秒進む","5秒進む","停止","1.0x","A","B","解除"])
 check("設定ボタンなし", "設定" in btn_texts, False)
 check("設定はメニューから", menus["設定"], ["設定を開く", "バージョン情報"])
 
@@ -333,12 +333,12 @@ for name, btn, want in [
     cx, cy = center(btn)
     check(name, (cx - px, cy - py), want)
 for name, btn, want in [
-    ("送りボタン大きさ", window.back5_btn, (64, 38)),
-    ("停止ボタン大きさ", window.stop_btn, (84, 38)),
-    ("ピッチボタン大きさ", window.rate_btn, (104, 36)),
-    ("Aボタン大きさ", window.ab_a_btn, (40, 36)),
-    ("Bボタン大きさ", window.ab_b_btn, (40, 36)),
-    ("解除ボタン大きさ", window.ab_clear_btn, (52, 36)),
+    ("送りボタン大きさ", window.back5_btn, (42, 38)),
+    ("停止ボタン大きさ", window.stop_btn, (42, 38)),
+    ("ピッチボタン大きさ", window.rate_btn, (92, 36)),
+    ("Aボタン大きさ", window.ab_a_btn, (42, 36)),
+    ("Bボタン大きさ", window.ab_b_btn, (42, 36)),
+    ("解除ボタン大きさ", window.ab_clear_btn, (42, 36)),
     ("音量バー大きさ", window.volume_slider, (24, 71)),
 ]:
     check(name, (btn.width(), btn.height()), want)
@@ -356,11 +356,8 @@ check("A-B時間は下段の下・同じ中心",
       center(window.ab_label)[1] > center(window.ab_a_btn)[1]
       and center(window.ab_label)[0] == px, True)
 # ボタンの文字が縦中央にある (字形の実寸で測る)
-for _name, _btn in [("送り", window.back5_btn),
-                    ("停止", window.stop_btn),
-                    ("ピッチ", window.rate_btn),
-                    ("A", window.ab_a_btn),
-                    ("解除", window.ab_clear_btn)]:
+for _name, _btn in [("ピッチ", window.rate_btn),
+                    ("A", window.ab_a_btn)]:
     _was_enabled = _btn.isEnabled()
     _btn.setEnabled(True); app.processEvents()
     _img = _btn.grab().toImage()
@@ -508,7 +505,7 @@ check("全画面でピッチ選択できる",
       (window.playback_rate, window.rate_btn.text(),
        window.osd_label.text().split("\n")[0],
        "\n" in window.osd_label.text()),
-      (1.5, "ピッチ1.5x", "ピッチ：1.5x", True))
+      (1.5, "1.5x", "ピッチ：1.5x", True))
 check("選択後はメニューが閉じる",
       window.rate_menu.isVisible(), False)
 # 閉じたら通常の3秒消去に戻る
@@ -835,6 +832,186 @@ check("全画面を抜けたらOSDは文字だけ",
 QTest.mouseClick(window.time_label, Qt.MouseButton.LeftButton)
 app.processEvents()
 check("時間表示を現在時間へ戻す", window._time_remaining, False)
+window.audio.setVolume(0)
+
+# v0.1.20: ボタン絵をHVE案Dに統一 (2026-12-25 TDF決定)。
+# 中心位置・段構成は案Z3のまま (上の位置照合で確認済み)。
+# バルーンは操作名+キーで同種全部、押せない時も出す
+_icon_btns = [window.back5_btn, window.back1_btn,
+              window.frame_back_btn, window.stop_btn,
+              window.frame_fwd_btn, window.fwd1_btn,
+              window.fwd5_btn, window.ab_a_btn,
+              window.ab_b_btn, window.ab_clear_btn]
+check("記号ボタンの種類と小さい数字",
+      [(b.kind, b.badge) for b in _icon_btns],
+      [("back5", "5"), ("back1", "1"), ("frame_back", "F"),
+       ("stop", ""), ("frame_fwd", "F"), ("fwd1", "1"),
+       ("fwd5", "5"), ("ab_a", ""), ("ab_b", ""),
+       ("ab_clear", "")])
+check("バルーンは操作名+キーで同種全部",
+      [b.toolTip() for b in window.transport_btns],
+      ["5秒戻る (← / Ctrl+←)", "1秒戻る (Shift+←)",
+       "1フレーム戻る (,)", window.play_btn.toolTip(),
+       "1フレーム進む (.)", "1秒進む (Shift+→)",
+       "5秒進む (→ / Ctrl+→)", "停止 (頭に戻る)",
+       "ピッチ (再生速度) 1.0x",
+       "今の位置をリピートの始点Aにする",
+       "今の位置をリピートの終点Bにする",
+       "リピート区間を解除する"])
+check("再生バルーンにキー",
+      window.play_btn.toolTip() in
+      ("再生 (スペース)", "一時停止 (スペース)"), True)
+check("バルーンは押せない時も出す指定が全部",
+      all(b.testAttribute(
+          Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+          for b in window.transport_btns), True)
+# 絵が実際に描かれている (明るい画素・色画素の有無)。
+# バッジの小さい数字は右下の黄色画素で見る
+def _color_pixels(btn, pred):
+    _was = btn.isEnabled()
+    btn.setEnabled(True); app.processEvents()
+    _img = btn.grab().toImage()
+    _n = sum(1 for _y in range(_img.height())
+             for _x in range(_img.width())
+             if pred(_img.pixelColor(_x, _y)))
+    btn.setEnabled(_was)
+    return _n
+for _name, _btn in [("5S戻し", window.back5_btn),
+                    ("1S戻し", window.back1_btn),
+                    ("1F戻し", window.frame_back_btn),
+                    ("停止■", window.stop_btn),
+                    ("1F送り", window.frame_fwd_btn),
+                    ("1S送り", window.fwd1_btn),
+                    ("5S送り", window.fwd5_btn)]:
+    check(_name + "の記号が描かれている",
+          _color_pixels(_btn, lambda c: c.lightness() > 200) > 40,
+          True)
+for _name, _btn in [("5S戻し", window.back5_btn),
+                    ("1F送り", window.fwd5_btn)]:
+    check(_name + "の小さい数字が描かれている",
+          _color_pixels(_btn, lambda c: c.red() > 180
+                        and 100 < c.green() < 220
+                        and c.blue() < 100) > 3, True)
+check("Aのリピート矢印が緑で描かれている",
+      _color_pixels(window.ab_a_btn,
+                    lambda c: c.green() > 150
+                    and c.red() < 150) > 20, True)
+check("解除の斜線が赤で描かれている",
+      _color_pixels(window.ab_clear_btn,
+                    lambda c: c.red() > 180
+                    and c.green() < 140) > 10, True)
+# ボタン操作を実クリックで全種 (位置が決定的に動くこと)
+window.player.pause()
+window.player.setPosition(4000); app.processEvents()
+time.sleep(0.15); app.processEvents()
+QTest.mouseClick(window.fwd1_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("1S送りボタン実クリック", window.player.position(), 5000)
+QTest.mouseClick(window.back1_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("1S戻しボタン実クリック", window.player.position(), 4000)
+QTest.mouseClick(window.fwd5_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("5S送りボタン実クリック", window.player.position(), 9000)
+QTest.mouseClick(window.back5_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("5S戻しボタン実クリック", window.player.position(), 4000)
+QTest.mouseClick(window.frame_fwd_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("1F送りボタン実クリック", window.player.position(), 4033)
+QTest.mouseClick(window.frame_back_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("1F戻しボタン実クリック", window.player.position(), 4000)
+QTest.mouseClick(window.stop_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("停止ボタン実クリックで頭へ",
+      (window.player.position(), window.status_label.text()),
+      (0, "停止しました。"))
+# 全画面パネルも同じボタン (同じ部品が別窓へ移るだけ)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+check("全画面パネルも同じ記号ボタン",
+      (window._fullscreen,
+       window.back5_btn.window() is window.controls_panel,
+       window.stop_btn.kind, window.rate_btn.text()),
+      (True, True, "stop", "1.0x"))
+# 全画面で停止しても全画面のまま (今回の指示に含まれない)
+window._mouse_moved(QCursor.pos() + QPoint(80, 80))
+app.processEvents()
+window.player.setPosition(3000); app.processEvents()
+QTest.mouseClick(window.stop_btn, Qt.MouseButton.LeftButton)
+app.processEvents(); time.sleep(0.15); app.processEvents()
+check("全画面で停止しても全画面のまま",
+      (window._fullscreen, window.player.position()), (True, 0))
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+check("停止確認後に全画面を抜ける", window._fullscreen, False)
+
+# v0.1.20: 全画面で再生終了したら元のサイズ・位置に戻す
+# (2026-12-26 TDF命令)。入る前の形を変えて確認する
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause(); app.processEvents()
+window.resize(720, 580); window.move(25, 35); app.processEvents()
+_before = (window.x(), window.y(), window.width(), window.height())
+window.player.setPosition(window.player.duration() - 400)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+check("終了確認で全画面に入る", window._fullscreen, True)
+window.player.play()
+_ended = wait_for(
+    lambda: window.player.mediaStatus()
+    == QMediaPlayer.MediaStatus.EndOfMedia, 6.0)
+app.processEvents(); time.sleep(0.3); app.processEvents()
+check("全画面で最後まで再生", _ended, True)
+check("全画面終了で通常画面へ戻る", window._fullscreen, False)
+check("全画面終了で元のサイズ・位置に戻る",
+      (window.x(), window.y(), window.width(), window.height()),
+      _before)
+check("全画面終了でも終了表示と続き位置消去",
+      (window.status_label.text(),
+       tvp.resume_lookup(tvp.STORE.get("resume_positions"), VIDEO)),
+      ("終了しました。", None))
+# 通常画面で終了した場合は従来通り (サイズを変えない)
+window.resize(640, 540); window.move(40, 50); app.processEvents()
+_before = (window.x(), window.y(), window.width(), window.height())
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause()
+window.resize(640, 540); window.move(40, 50); app.processEvents()
+_before = (window.x(), window.y(), window.width(), window.height())
+window.player.setPosition(window.player.duration() - 400)
+window.player.play()
+_ended = wait_for(
+    lambda: window.player.mediaStatus()
+    == QMediaPlayer.MediaStatus.EndOfMedia, 6.0)
+app.processEvents(); time.sleep(0.3); app.processEvents()
+check("通常画面で最後まで再生", _ended, True)
+check("通常画面終了はサイズ・位置そのまま",
+      (window._fullscreen, window.x(), window.y(),
+       window.width(), window.height()),
+      (False,) + _before)
+# A-Bリピート中は終了扱いにならない (全画面のまま繰り返す)
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause()
+window.player.setPosition(1000); app.processEvents()
+QTest.mouseClick(window.ab_a_btn, Qt.MouseButton.LeftButton)
+window.player.setPosition(2000); app.processEvents()
+QTest.mouseClick(window.ab_b_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("リピート区間設定 (終了確認)",
+      (window._ab_a, window._ab_b), (1000, 2000))
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+window.player.setPosition(1800); window.player.play()
+_wrapped = wait_for(lambda: window.player.position() < 1500, 5.0)
+app.processEvents()
+check("全画面リピートは始点へ戻り全画面のまま",
+      (_wrapped, window._fullscreen), (True, True))
+QTest.mouseClick(window.ab_clear_btn, Qt.MouseButton.LeftButton)
+app.processEvents()
+check("解除ボタン実クリック (全画面)",
+      (window._ab_a, window._ab_b), (None, None))
+window.player.pause()
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+check("リピート確認後に全画面を抜ける", window._fullscreen, False)
 window.audio.setVolume(0)
 
 print("FAILURES:", fails if fails else "none")

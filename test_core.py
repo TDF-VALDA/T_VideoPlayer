@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.19 のテスト。画面なしで判定できる分と、
+# T_VideoPlayer (TVP) v0.1.20 のテスト。画面なしで判定できる分と、
 # offscreen で画面を作って無音テスト動画を再生する分を確認する。
 # Linux 上の確認なので、Windows 実機の再生可否は断定しない。
 # テスト動画は無音のものだけ使う (音の出るテスト動画禁止)。
@@ -126,11 +126,12 @@ app.processEvents()
 # テストでは音量を0にする (無音動画だが念のため)
 window.audio.setVolume(0)
 
-check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.19")
+check("title", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.20")
 check("transport labels",
       [b.text() for b in window.transport_btns],
-      ["◀ 5S", "◀ 1S", "◀ 1F", "", "1F ▶", "1S ▶", "5S ▶",
-       "■ 停止", "ピッチ1.0x", "A", "B", "解除"])
+      ["5秒戻る", "1秒戻る", "1フレーム戻る", "",
+       "1フレーム進む", "1秒進む", "5秒進む",
+       "停止", "1.0x", "A", "B", "解除"])
 menus = [a.text() for a in window.menuBar().actions()]
 check("menus", menus, ["ファイル", "表示", "設定"])
 check("play disabled at start", window.play_btn.isEnabled(), False)
@@ -162,7 +163,7 @@ check("再生ボタンは52pxの丸",
       (window.play_btn.width(), window.play_btn.height()), (52, 52))
 check("ピッチボタン大きさ・▼なし",
       (window.rate_btn.width(), window.rate_btn.height(),
-       "▼" in window.rate_btn.text()), (104, 36, False))
+       "▼" in window.rate_btn.text()), (92, 36, False))
 check("Vol.表示", window.volume_label.text(), "Vol.")
 check("音量バーは縦・高さ71",
       (window.volume_slider.orientation(),
