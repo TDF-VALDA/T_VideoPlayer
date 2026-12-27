@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.18
+# T_VideoPlayer (TVP) v0.1.22
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -71,7 +71,8 @@ _enable_bundled_multimedia()
 from PySide6.QtCore import (
     QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl)
 from PySide6.QtGui import (
-    QColor, QCursor, QFont, QPainter, QPen, QPolygonF)
+    QColor, QCursor, QFont, QGuiApplication, QPainter, QPen,
+    QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -102,8 +103,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.21"
-BUILD_DATE = "2026-12-26"
+VERSION = "0.1.22"
+BUILD_DATE = "2026-12-27"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
 # (2026-12-20 TDF命令)。初回・保存が無い時は50%
@@ -2315,12 +2316,17 @@ class MainWindow(mc.FamilyMainWindow):
             self._set_status("終了しました。")
             # 全画面で再生終了したら、全画面を抜けて入る前の
             # ウィンドウサイズ・位置に戻す (2026-12-26 TDF命令)。
-            # _exit_fullscreen が入る前の形へ戻す。停止ボタンは
-            # ここを通らないので従来通り全画面のまま。
+            # 停止ボタンはここを通らないので従来通り全画面のまま。
             # A-Bリピート中は終点で始点へ戻るため、ここには
-            # 来ない (区間外で最後まで行った場合は対象)
+            # 来ない (区間外で最後まで行った場合は対象)。
+            # ただし通知の中でそのまま窓を大きくいじると、
+            # 再生側の後片付けと重なって応答しなくなることが
+            # あった (2026-12-27 TDF報告: 戻ったが飛び、その後
+            # 強制終了)。一拍置いて、通知処理が終わってから
+            # 抜ける
             if self._fullscreen:
-                self._exit_fullscreen()
+                QTimer.singleShot(
+                    0, self._exit_fullscreen_after_end)
         elif action == "error":
             self._hide_loading()
             self._set_status("再生できませんでした。")
@@ -2605,8 +2611,44 @@ class MainWindow(mc.FamilyMainWindow):
         else:
             self._enter_fullscreen()
 
+    def _exit_fullscreen_after_end(self):
+        """再生終了で全画面を抜ける (通知から一拍置いた後)。
+
+        一拍の間に手動で抜けていたり、再生し直していたり
+        したら何もしない。
+        """
+        if not self._fullscreen:
+            return
+        if self.player.mediaStatus() != \
+                QMediaPlayer.MediaStatus.EndOfMedia:
+            return
+        self._exit_fullscreen()
+
     def _enter_fullscreen(self):
+        if self._fullscreen:
+            return
+        # 入る前の形は geometry() で覚え、setGeometry() で
+        # 戻す対にする。ただし戻す順番とタイミングが肝心で、
+        # パネルをレイアウトへ戻す前に当てたり、showNormal
+        # 直後の落ち着く前に一度だけ当てたりすると、
+        # Windowsでは位置・大きさがずれる
+        # (2026-12-27 TDF報告「飛んだ」)。抜ける側で
+        # レイアウトへ戻してから当て、一拍置いてもう一度
+        # 同じ形を当てる。
+        # saveGeometry / restoreGeometry の対は、画面に
+        # 収まるよう Qt 側で位置を寄せてしまうため、一部
+        # はみ出して置いていた形がそのまま戻らないので
+        # 使わない。
+        # 最大化していたかどうかも一緒に覚え、抜ける時に
+        # 最大化へ戻す (通常形は OS 側が覚えている)
         self._normal_geometry = self.geometry()
+        self._was_maximized = bool(
+            self.windowState()
+            & Qt.WindowState.WindowMaximized)
+        # 抜けた後の遅延復元が、再び入った全画面へ
+        # 割り込まないよう、入るたびに世代を進める
+        self._fullscreen_seq = getattr(
+            self, "_fullscreen_seq", 0) + 1
         self._fullscreen = True
         self.menuBar().hide()
         self.top_spacer.hide()
@@ -2648,7 +2690,50 @@ class MainWindow(mc.FamilyMainWindow):
         self._hide_timer.start(3000)
         self._cursor_timer.start()
 
+    def _restore_normal_shape(self, seq):
+        """全画面に入る前の位置・大きさ (最大化含む) へ戻す。
+
+        seq は入った時の世代。再び全画面に入っていたり、
+        窓が閉じていたりしたら何もしない。
+        """
+        if self._fullscreen or not self.isVisible():
+            return
+        if seq != getattr(self, "_fullscreen_seq", 0):
+            return
+        if getattr(self, "_was_maximized", False):
+            # 通常形は OS 側が覚えているので触らず、
+            # 最大化状態だけ戻す
+            if not self.isMaximized():
+                self.showMaximized()
+            return
+        if self.isMaximized():
+            self.showNormal()
+        # geometry() で覚えた形を setGeometry() で戻す対。
+        # 一拍置いた2回目も同じ形を当てるので、1回目が
+        # 落ち着く前の状態に引っ張られていても直る
+        rect = getattr(self, "_normal_geometry", None)
+        if rect is not None:
+            self.setGeometry(rect)
+        # 復元先がまるごと画面外なら画面内へ寄せる
+        # (モニタ構成が変わった時などに窓が見失われない
+        # ように)。一部はみ出して置いていた形は、そのまま
+        # 戻す (勝手に寄せるとそれ自体が「飛ぶ」になる)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        frame = self.frameGeometry()
+        if frame.intersects(avail):
+            return
+        dx = avail.x() - frame.x()
+        dy = avail.y() - frame.y()
+        # move() は窓枠の内側 (geometry) の左上を指定する
+        self.move(self.geometry().x() + dx,
+                  self.geometry().y() + dy)
+
     def _exit_fullscreen(self):
+        if not self._fullscreen:
+            return
         self._fullscreen = False
         # パネル別窓からメイン画面へ戻るアクティブ化は、
         # アクティブ化クリック判定の対象にしない
@@ -2662,7 +2747,11 @@ class MainWindow(mc.FamilyMainWindow):
         self.top_spacer.show()
         self.file_label.show()
         self.status_label.show()
-        # コントロールを元の場所 (映像の下) へ戻す
+        # コントロールを元の場所 (映像の下) へ戻す。
+        # 位置・大きさの復元は、パネルをレイアウトへ
+        # 戻し終わってから行う。先に復元して後から
+        # レイアウトへ入れると、再計算に引っ張られて
+        # 形がずれる余地がある (2026-12-27 TDF報告)
         self.controls_panel.setStyleSheet(
             "background: #14171c; color: #d7dde6;")
         focus = QApplication.instance().focusWidget()
@@ -2671,14 +2760,18 @@ class MainWindow(mc.FamilyMainWindow):
         self.controls_panel.hide()
         self.controls_panel.setParent(self._central,
                                       Qt.WindowType.Widget)
-        self.controls_panel.show()
-        # 別窓化したパネルに引っ張られて通常画面の大きさが
-        # 変わらないよう、全画面に入る前の大きさへ戻す
-        if getattr(self, "_normal_geometry", None) is not None:
-            self.setGeometry(self._normal_geometry)
-        self.activateWindow()
         index = self._root_layout.indexOf(self.status_label)
         self._root_layout.insertWidget(index, self.controls_panel)
+        self.controls_panel.show()
+        # 入る前の形へ戻す。showNormal 直後とレイアウト
+        # 再計算が落ち着く前だと Windows でずれることが
+        # あるため、その場で一度戻し、一拍置いてもう一度
+        # 同じ形へ戻す (世代が変わっていたら何もしない)
+        seq = getattr(self, "_fullscreen_seq", 0)
+        self._restore_normal_shape(seq)
+        QTimer.singleShot(
+            0, lambda: self._restore_normal_shape(seq))
+        self.activateWindow()
         # 表示中のOSDがあれば通常画面の形 (文字だけ) に戻す
         self._refresh_osd_text()
 

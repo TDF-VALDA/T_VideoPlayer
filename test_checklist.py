@@ -1,4 +1,4 @@
-# TVP v0.1.21 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.22 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.21")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.22")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -1039,6 +1039,105 @@ check("解除ボタン実クリック (全画面)",
 window.player.pause()
 QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
 check("リピート確認後に全画面を抜ける", window._fullscreen, False)
+window.audio.setVolume(0)
+
+# v0.1.22: 全画面を抜けたら入る前の位置・大きさへ正確に
+# 戻ること (2026-12-27 TDF報告「戻ったが飛んだ」+応答なし)。
+# 手動で抜ける全経路 (Esc / F11 / Alt+Enter / ダブルクリック)
+# と、位置・大きさを変えた複数形、最大化から、で確認する
+def _shape():
+    return (window.x(), window.y(), window.width(), window.height())
+
+def _set_shape(x, y, w, h):
+    window.resize(w, h); window.move(x, y)
+    app.processEvents(); time.sleep(0.1); app.processEvents()
+    return _shape()
+
+for _i, (_x, _y, _w, _h) in enumerate(
+        [(25, 35, 720, 580), (60, 20, 560, 520),
+         (10, 60, 640, 560)]):
+    _before = _set_shape(_x, _y, _w, _h)
+    QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    app.processEvents(); time.sleep(0.2); app.processEvents()
+    check(f"Escで抜けて元の形へ戻る{_i + 1}",
+          (window._fullscreen, _shape()), (False, _before))
+_before = _set_shape(45, 40, 680, 540)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_F11)
+app.processEvents(); time.sleep(0.2); app.processEvents()
+check("F11で抜けて元の形へ戻る",
+      (window._fullscreen, _shape()), (False, _before))
+_before = _set_shape(35, 55, 600, 530)
+QTest.keyClick(window, Qt.Key.Key_Return,
+               Qt.KeyboardModifier.AltModifier)
+app.processEvents()
+check("Alt+Enterで全画面 (復元確認)", window._fullscreen, True)
+QTest.keyClick(window, Qt.Key.Key_Return,
+               Qt.KeyboardModifier.AltModifier)
+app.processEvents(); time.sleep(0.2); app.processEvents()
+check("Alt+Enterで抜けて元の形へ戻る",
+      (window._fullscreen, _shape()), (False, _before))
+_before = _set_shape(50, 30, 700, 570)
+window.activateWindow(); app.processEvents()
+time.sleep(0.3); app.processEvents()
+dblclick_video(); time.sleep(0.2); app.processEvents()
+check("ダブルクリックで全画面 (復元確認)",
+      window._fullscreen, True)
+dblclick_video(); time.sleep(0.3); app.processEvents()
+check("ダブルクリックで抜けて元の形へ戻る",
+      (window._fullscreen, _shape()), (False, _before))
+# 最大化から入ったら最大化へ戻り、通常形も入る前のまま
+_before = _set_shape(40, 45, 660, 550)
+window.showMaximized(); app.processEvents()
+time.sleep(0.1); app.processEvents()
+check("最大化できた (復元確認)", window.isMaximized(), True)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_Escape)
+app.processEvents(); time.sleep(0.2); app.processEvents()
+check("最大化から全画面→最大化へ戻る",
+      (window._fullscreen, window.isMaximized()), (False, True))
+window.showNormal(); app.processEvents()
+time.sleep(0.1); app.processEvents()
+check("最大化を解くと入る前の通常形",
+      _shape(), _before)
+# まるごと画面外の形へは戻さず、画面内へ寄せる
+# (一部はみ出しは寄せない作りだが、offscreenでは窓枠の
+# 分だけずれて測れるため、ここでは画面外の分だけ見る)
+_before = _set_shape(3000, 3000, 640, 540)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_Escape)
+app.processEvents(); time.sleep(0.2); app.processEvents()
+_avail = window.screen().availableGeometry()
+check("画面外へは戻さず画面内へ寄せる",
+      (window._fullscreen,
+       window.frameGeometry().intersects(_avail)),
+      (False, True))
+# 終了でないのに終了用経路が呼ばれても抜けない
+# (一拍の間に再生し直した場合の守り)
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause(); window.player.setPosition(1000)
+app.processEvents()
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+window._exit_fullscreen_after_end(); app.processEvents()
+check("終了でなければ全画面のまま", window._fullscreen, True)
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
+# 全画面終了でもう一つの形で戻ること (実再生で最後まで)
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause()
+_before = _set_shape(70, 25, 580, 515)
+window.player.setPosition(window.player.duration() - 400)
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+window.player.play()
+_ended = wait_for(
+    lambda: window.player.mediaStatus()
+    == QMediaPlayer.MediaStatus.EndOfMedia, 6.0)
+app.processEvents(); time.sleep(0.3); app.processEvents()
+check("全画面終了で元の形へ戻る (2つ目の形)",
+      (_ended, window._fullscreen, _shape()),
+      (True, False, _before))
 window.audio.setVolume(0)
 
 print("FAILURES:", fails if fails else "none")
