@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.22
+# T_VideoPlayer (TVP) v0.1.23
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -103,8 +103,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.22"
-BUILD_DATE = "2026-12-27"
+VERSION = "0.1.23"
+BUILD_DATE = "2026-12-28"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
 # (2026-12-20 TDF命令)。初回・保存が無い時は50%
@@ -2052,12 +2052,20 @@ class MainWindow(mc.FamilyMainWindow):
                 return True
         if event.type() == QEvent.Type.KeyPress and \
                 event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right,
-                                Qt.Key.Key_Up, Qt.Key.Key_Down):
+                                Qt.Key.Key_Up, Qt.Key.Key_Down,
+                                Qt.Key.Key_Home, Qt.Key.Key_End,
+                                Qt.Key.Key_PageUp,
+                                Qt.Key.Key_PageDown):
             # カーソルキーは、どこにフォーカスがあっても
             # 上下で音量、左右で早送り・戻しにする
             # (2026-12-17 TDF決定)。音量バーにフォーカスが
             # 残ると画面クリック後でも矢印で音量が動いて
             # しまうため、スライダーでも優先する。
+            # Home・End・PageUp・PageDown は何もしない
+            # (2026-12-28 TDF「これいらない」)。シークバーに
+            # フォーカスがあるとスライダーの標準動作で
+            # 先頭・最後尾へ一瞬飛び、音量バーでは音量が
+            # 0・100に変わってしまうため、ここで止める。
             # 別窓・文字入力欄・開いているメニューでは
             # 通常の操作を邪魔しない
             app = QApplication.instance()
@@ -2073,6 +2081,11 @@ class MainWindow(mc.FamilyMainWindow):
                     not isinstance(
                         focus, (QLineEdit, QTextEdit, QPlainTextEdit,
                                 QSpinBox, QComboBox)):
+                if event.key() in (Qt.Key.Key_Home,
+                                   Qt.Key.Key_End,
+                                   Qt.Key.Key_PageUp,
+                                   Qt.Key.Key_PageDown):
+                    return True
                 if event.key() in (Qt.Key.Key_Up,
                                    Qt.Key.Key_Down):
                     if self._volume_key(event.key(),
@@ -2976,6 +2989,12 @@ class MainWindow(mc.FamilyMainWindow):
             return
         if key == Qt.Key.Key_Period:
             self.step_frame(1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Home, Qt.Key.Key_End,
+                   Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            # 何もしない (2026-12-28 TDF)。通常は
+            # eventFilter が先に止める
             event.accept()
             return
         if self._volume_key(key, event.modifiers()):

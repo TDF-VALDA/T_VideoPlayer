@@ -1,4 +1,4 @@
-# TVP v0.1.22 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.23 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.22")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.23")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -1041,7 +1041,7 @@ QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
 check("リピート確認後に全画面を抜ける", window._fullscreen, False)
 window.audio.setVolume(0)
 
-# v0.1.22: 全画面を抜けたら入る前の位置・大きさへ正確に
+# v0.1.23: 全画面を抜けたら入る前の位置・大きさへ正確に
 # 戻ること (2026-12-27 TDF報告「戻ったが飛んだ」+応答なし)。
 # 手動で抜ける全経路 (Esc / F11 / Alt+Enter / ダブルクリック)
 # と、位置・大きさを変えた複数形、最大化から、で確認する
@@ -1138,6 +1138,49 @@ app.processEvents(); time.sleep(0.3); app.processEvents()
 check("全画面終了で元の形へ戻る (2つ目の形)",
       (_ended, window._fullscreen, _shape()),
       (True, False, _before))
+window.audio.setVolume(0)
+
+# v0.1.23: Home・End・PageUp・PageDown は何もしない
+# (2026-12-28 TDF)。シークバー/音量バーにフォーカスが
+# あるとスライダー標準動作で先頭・最後尾/音量0・100へ
+# 飛んでいた。全フォーカス形で実キー確認
+window.set_input(VIDEO)
+wait_for(lambda: window.player.duration() > 0 and not window._loading)
+window.player.pause(); window.player.setPosition(4000)
+app.processEvents(); time.sleep(0.2); app.processEvents()
+for _fname, _focus in (("シークバー", window.seek_slider),
+                       ("音量バー", window.volume_slider),
+                       ("再生ボタン", window.play_btn),
+                       ("停止ボタン", window.transport_btns[7]),
+                       ("映像", window.video),
+                       ("窓", window)):
+    for _kname, _key in (("Home", Qt.Key.Key_Home),
+                         ("End", Qt.Key.Key_End),
+                         ("PageUp", Qt.Key.Key_PageUp),
+                         ("PageDown", Qt.Key.Key_PageDown)):
+        window.volume_slider.setValue(50)
+        window.player.setPosition(4000)
+        app.processEvents()
+        _seek_before = window.seek_slider.value()
+        _focus.setFocus(); app.processEvents()
+        QTest.keyClick(_focus, _key); app.processEvents()
+        check(f"{_fname}フォーカスで{_kname}は何もしない",
+              (window.seek_slider.value(),
+               window.volume_slider.value(),
+               abs(window.player.position() - 4000) < 500),
+              (_seek_before, 50, True))
+        window.audio.setVolume(0)
+# 全画面パネルにフォーカスがある時も同じ
+QTest.keyClick(window, Qt.Key.Key_F11); app.processEvents()
+window.seek_slider.setFocus(); app.processEvents()
+_seek_before = window.seek_slider.value()
+QTest.keyClick(window.seek_slider, Qt.Key.Key_End)
+app.processEvents()
+check("全画面でEndは何もしない",
+      (window._fullscreen, window.seek_slider.value(),
+       window.volume_slider.value()),
+      (True, _seek_before, 50))
+QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
 window.audio.setVolume(0)
 
 print("FAILURES:", fails if fails else "none")
