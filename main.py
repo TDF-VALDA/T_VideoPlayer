@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.24
+# T_VideoPlayer (TVP) v0.1.25
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -103,7 +103,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.24"
+VERSION = "0.1.25"
 BUILD_DATE = "2027-01-02"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
@@ -1122,7 +1122,14 @@ class SeekSlider(QSlider):
     AからBの範囲は緑の帯、AとBの位置には緑の印を付ける。
     片方だけ付けた時はその位置に印だけ出す。そうしないと
     区間がどこか分からない、というTDFの指摘から。
+    現在地は案A (小さい丸+中心の縦線、HVEと統一。
+    2027-01-02 TDF)。印と帯はつまみ中心の移動範囲に
+    合わせる (溝の全幅で計算すると両端で中心とずれる)。
     """
+
+    # つまみの幅 (SEEK_SLIDER_STYLE の handle width と同じ)。
+    # 中心はこの半分だけ溝の端から内側を移動する
+    HANDLE_WIDTH = 24
 
     def __init__(self, orientation, parent=None):
         super().__init__(orientation, parent)
@@ -1142,19 +1149,23 @@ class SeekSlider(QSlider):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._ab_a_ratio is None and self._ab_b_ratio is None:
-            return
         # 溝 (groove) の矩形をスタイルから取り、その上に重ねる
         option = QStyleOptionSlider()
         self.initStyleOption(option)
         groove = self.style().subControlRect(
             QStyle.ComplexControl.CC_Slider, option,
             QStyle.SubControl.SC_SliderGroove, self)
-        if groove.width() <= 0:
+        if groove.width() <= self.HANDLE_WIDTH:
             return
 
+        # つまみ中心の移動範囲に印を合わせる (中心ずれ修正。
+        # 溝の全幅で計算すると、両端でつまみ中心と
+        # つまみ半分だけずれる)
         def x_of(ratio):
-            return groove.left() + ratio * groove.width()
+            ratio = 0.0 if ratio is None else ratio
+            return (groove.left() + self.HANDLE_WIDTH / 2
+                    + max(0.0, min(1.0, ratio))
+                    * (groove.width() - self.HANDLE_WIDTH))
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1170,13 +1181,32 @@ class SeekSlider(QSlider):
                 max(2, int(x_of(self._ab_b_ratio)
                            - x_of(self._ab_a_ratio))),
                 int(band_height), 3, 3)
-        # AとBの位置の印 (帯より濃い緑の縦線)
-        painter.setPen(QPen(QColor(0, 230, 118), 3))
+        # AとBの位置の印 (帯より濃い緑の縦線。現在地に
+        # 重なっても縁が見える太さにする。HVEと同じ考え)
+        painter.setPen(QPen(QColor(0, 230, 118), 7))
         for ratio in (self._ab_a_ratio, self._ab_b_ratio):
             if ratio is None:
                 continue
-            x = int(x_of(ratio))
+            x = int(round(x_of(ratio)))
             painter.drawLine(x, 1, x, self.height() - 2)
+        # 現在地 案A: 小さい丸+中心縦線 (埋もれないよう最後。
+        # HVEと同じ形)
+        span = max(1, self.maximum() - self.minimum())
+        ratio = (self.value() - self.minimum()) / span
+        x = x_of(ratio)
+        cy = groove.center().y()
+        painter.setPen(QPen(QColor(20, 20, 20), 4))
+        painter.drawLine(int(round(x)), 1,
+                         int(round(x)), self.height() - 2)
+        painter.setPen(QPen(QColor(255, 255, 255), 2))
+        painter.drawLine(int(round(x)), 1,
+                         int(round(x)), self.height() - 2)
+        painter.setPen(QPen(QColor(20, 20, 20), 2))
+        painter.setBrush(QColor(255, 255, 255))
+        painter.drawEllipse(QPointF(x, cy), 7, 7)
+        painter.setPen(QPen(QColor(20, 20, 20), 2))
+        painter.drawLine(int(round(x)), int(cy - 7),
+                         int(round(x)), int(cy + 7))
         painter.end()
 
 

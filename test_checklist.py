@@ -1,4 +1,4 @@
-# TVP v0.1.24 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.25 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.24")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.25")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -1252,6 +1252,55 @@ _playing = wait_for(lambda: window.player.playbackState()
                     == QMediaPlayer.PlaybackState.PlayingState, 3.0)
 check("終了後に戻して再生できる", _playing, True)
 window.player.pause(); window.audio.setVolume(0)
+
+# v0.1.25: シークバー中心ずれ修正+現在地案A (2027-01-02
+# TDF、HVEと統一)。印はつまみ中心の移動範囲内
+# (幅400・つまみ24なら中心は12〜388)、現在地は
+# 小丸+中心縦線がその中心に来ることをピクセルで確認
+_seek = tvp.SeekSlider(Qt.Orientation.Horizontal)
+_seek.setRange(0, 1000)
+_seek.setFixedHeight(32)
+_seek.resize(400, 32)
+_seek.setStyleSheet(tvp.SEEK_SLIDER_STYLE)
+_seek.setEnabled(True)
+_seek.show(); app.processEvents()
+_seek.set_ab(0, 10000, 10000)
+_seek.setValue(500); app.processEvents()
+_img = _seek.grab().toImage()
+_green_cols = [
+    x for x in range(_img.width())
+    if sum(1 for y in range(_img.height())
+           if _img.pixelColor(x, y).green() > 200
+           and _img.pixelColor(x, y).red() < 50
+           and 80 < _img.pixelColor(x, y).blue() < 170) > 20]
+check("A印が中心移動範囲の左端 (12付近)",
+      bool(_green_cols) and abs(min(_green_cols) - 12) <= 4,
+      True)
+check("B印が中心移動範囲の右端 (388付近)",
+      bool(_green_cols) and abs(max(_green_cols) - 388) <= 4,
+      True)
+_seek.set_ab(None, None, 10000)
+for _value, _want_x in ((0, 12), (100, 50), (500, 200),
+                        (1000, 388)):
+    _seek.setValue(_value); app.processEvents()
+    _img = _seek.grab().toImage()
+    _white_cols = [
+        x for x in range(_img.width())
+        if sum(1 for y in range(_img.height())
+               if _img.pixelColor(x, y).red() > 250
+               and _img.pixelColor(x, y).green() > 250
+               and _img.pixelColor(x, y).blue() > 250) >= 14]
+    check(f"現在地中心線 value={_value} は{_want_x}付近",
+          bool(_white_cols)
+          and min(abs(x - _want_x) for x in _white_cols) <= 2
+          and max(abs(x - _want_x) for x in _white_cols) <= 3,
+          True)
+    # 小丸: 中心の上下7pxに黒い縁/中心線がある
+    _cy = _img.height() // 2
+    check(f"現在地小丸 value={_value}",
+          _img.pixelColor(_want_x, _cy).red() < 60,
+          True)
+_seek.close()
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)
