@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# T_VideoPlayer (TVP) v0.1.23
+# T_VideoPlayer (TVP) v0.1.24
 #
 # 動画プレイヤー T_VideoPlayer の最初の形です。
 # HyperVideoEditor (HVE) v0.1.10 のプレイヤー部分を土台に、
@@ -103,8 +103,8 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.23"
-BUILD_DATE = "2026-12-28"
+VERSION = "0.1.24"
+BUILD_DATE = "2027-01-02"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
 # (2026-12-20 TDF命令)。初回・保存が無い時は50%
@@ -2253,11 +2253,16 @@ class MainWindow(mc.FamilyMainWindow):
 
     # --- 続き再生 ---
 
-    def _save_resume(self):
-        """今の位置を続き位置として覚える (見終わり・停止の直後は除く)。"""
+    def _save_resume(self, position=None):
+        """今の位置を続き位置として覚える (見終わり・停止の直後は除く)。
+
+        位置を指定した場合はその位置を覚える (シーク直後は
+        player.position() がまだ古い位置を返すことがあるため)。
+        """
         if not self._input_path or self._resume_cleared:
             return
-        position = self.player.position()
+        if position is None:
+            position = self.player.position()
         if position <= 0:
             return
         STORE.set("resume_positions", resume_update(
@@ -2912,6 +2917,27 @@ class MainWindow(mc.FamilyMainWindow):
             return None
         return fps if 0 < fps <= 1000 else None
 
+    def _seek_to(self, target):
+        """指定位置へ移動する (ボタン・キー・シークバー共通)。
+
+        動画終了後は停止状態で、位置を変えるだけでは
+        フレームが出ず黒いままになる (2026-12-30 TDF報告)。
+        終了後の移動では一時停止状態にしてから位置を変え、
+        その位置の画像を出す。「終了しました。」は消し、
+        移動先を続き位置として覚える (2026-12-30・31 TDF決定)。
+        """
+        ended = self.player.mediaStatus() == \
+            QMediaPlayer.MediaStatus.EndOfMedia
+        if ended:
+            self.player.pause()
+        self._last_position = target
+        self.player.setPosition(target)
+        self._update_time_label(target, self.player.duration())
+        if ended:
+            self._set_status("")
+            self._resume_cleared = False
+            self._save_resume(target)
+
     def step_frame(self, direction):
         """1フレーム進む / 戻る。再生中なら一時停止してから動かす。"""
         if not self._input_path:
@@ -2922,9 +2948,7 @@ class MainWindow(mc.FamilyMainWindow):
         target = frame_step_target(
             self.player.position(), self.player.duration(),
             self.current_fps(), direction)
-        self._last_position = target
-        self.player.setPosition(target)
-        self._update_time_label(target, self.player.duration())
+        self._seek_to(target)
 
     def step_seconds(self, delta_ms):
         """1秒 / 5秒の前後移動。再生状態は維持する。"""
@@ -2932,9 +2956,7 @@ class MainWindow(mc.FamilyMainWindow):
             return
         target = seek_target(
             self.player.position(), self.player.duration(), delta_ms)
-        self._last_position = target
-        self.player.setPosition(target)
-        self._update_time_label(target, self.player.duration())
+        self._seek_to(target)
         seconds = abs(delta_ms) // 1000
         self.show_osd("%s %d秒" % (
             "早送り" if delta_ms > 0 else "巻き戻し", seconds))
@@ -3062,10 +3084,9 @@ class MainWindow(mc.FamilyMainWindow):
         if duration > 0:
             target = int(self.seek_slider.value() * duration / 1000)
             # シーク先を「前の位置」にして、区間外へ飛んだ時に
-            # 終点を跨いだ扱いにしない
-            self._last_position = target
-            self.player.setPosition(target)
-            self._save_resume()
+            # 終点を跨いだ扱いにしない (_seek_to が行う)
+            self._seek_to(target)
+            self._save_resume(target)
 
     def set_playback_rate(self, rate):
         """再生速度を変える。起動中は保持、再起動で1.0に戻る。"""

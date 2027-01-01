@@ -1,4 +1,4 @@
-# TVP v0.1.23 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.24 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.23")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.24")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -1041,7 +1041,7 @@ QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
 check("リピート確認後に全画面を抜ける", window._fullscreen, False)
 window.audio.setVolume(0)
 
-# v0.1.23: 全画面を抜けたら入る前の位置・大きさへ正確に
+# v0.1.22: 全画面を抜けたら入る前の位置・大きさへ正確に
 # 戻ること (2026-12-27 TDF報告「戻ったが飛んだ」+応答なし)。
 # 手動で抜ける全経路 (Esc / F11 / Alt+Enter / ダブルクリック)
 # と、位置・大きさを変えた複数形、最大化から、で確認する
@@ -1182,6 +1182,76 @@ check("全画面でEndは何もしない",
       (True, _seek_before, 50))
 QTest.keyClick(window, Qt.Key.Key_Escape); app.processEvents()
 window.audio.setVolume(0)
+
+# v0.1.24: 終了後の送り戻しで画像が出る (2026-12-30 TDF報告:
+# 終了後だけ黒いまま)。全同種 (5秒ボタン/カーソルキー/
+# シークバー/1Fボタン/1Fキー) で実操作し、一時停止状態・
+# フレーム到着・「終了しました。」消去・続き位置記憶を確認
+_frames = []
+window.player.videoSink().videoFrameChanged.connect(
+    lambda f: _frames.append(1))
+def _play_to_end():
+    window.set_input(VIDEO)
+    wait_for(lambda: window.player.duration() > 0
+             and not window._loading)
+    window.player.setPosition(window.player.duration() - 300)
+    window.player.play()
+    ok = wait_for(lambda: window.player.mediaStatus()
+                  == QMediaPlayer.MediaStatus.EndOfMedia, 6.0)
+    app.processEvents(); time.sleep(0.2); app.processEvents()
+    return ok
+def _check_after_end_seek(name):
+    app.processEvents(); time.sleep(0.4); app.processEvents()
+    resume = tvp.resume_lookup(
+        tvp.STORE.get("resume_positions"), VIDEO)
+    check(name,
+          (window.player.playbackState()
+           == QMediaPlayer.PlaybackState.PausedState,
+           len(_frames) > 0,
+           window.status_label.text(),
+           resume is not None
+           and abs(resume - window.player.position()) < 600),
+          (True, True, "", True))
+    window.audio.setVolume(0)
+for _name, _act in (
+        ("終了後5秒戻しボタンで画像が出る",
+         lambda: QTest.mouseClick(
+             window.back5_btn, Qt.MouseButton.LeftButton)),
+        ("終了後左キーで画像が出る",
+         lambda: QTest.keyClick(window, Qt.Key.Key_Left)),
+        ("終了後1F戻しボタンで画像が出る",
+         lambda: QTest.mouseClick(
+             window.frame_back_btn, Qt.MouseButton.LeftButton)),
+        ("終了後コンマキーで画像が出る",
+         lambda: QTest.keyClick(window, Qt.Key.Key_Comma))):
+    check(_name + " (前提: 終了)", _play_to_end(), True)
+    _frames.clear()
+    _act(); app.processEvents()
+    _check_after_end_seek(_name)
+# シークバーはつまみを実ドラッグする
+check("終了後シークバーで画像が出る (前提: 終了)",
+      _play_to_end(), True)
+_frames.clear()
+_slider = window.seek_slider
+_handle_x = min(_slider.width() - 10,
+                int(_slider.width() * _slider.value() / 1000))
+QTest.mousePress(_slider, Qt.MouseButton.LeftButton,
+                 Qt.KeyboardModifier.NoModifier,
+                 QPoint(_handle_x, _slider.height() // 2))
+QTest.mouseMove(_slider, QPoint(_slider.width() // 2,
+                                _slider.height() // 2))
+QTest.mouseRelease(_slider, Qt.MouseButton.LeftButton,
+                   Qt.KeyboardModifier.NoModifier,
+                   QPoint(_slider.width() // 2,
+                          _slider.height() // 2))
+app.processEvents()
+_check_after_end_seek("終了後シークバーで画像が出る")
+# 終了後に戻してから再生できる
+QTest.keyClick(window, Qt.Key.Key_Space)
+_playing = wait_for(lambda: window.player.playbackState()
+                    == QMediaPlayer.PlaybackState.PlayingState, 3.0)
+check("終了後に戻して再生できる", _playing, True)
+window.player.pause(); window.audio.setVolume(0)
 
 print("FAILURES:", fails if fails else "none")
 sys.exit(1 if fails else 0)
