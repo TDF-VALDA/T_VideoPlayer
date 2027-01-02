@@ -1,4 +1,4 @@
-# TVP v0.1.25 仕様チェックリスト追加検証 (offscreen、無音のみ)
+# TVP v0.1.26 仕様チェックリスト追加検証 (offscreen、無音のみ)
 import os, sys, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
@@ -37,7 +37,7 @@ def wait_for(cond, timeout=8.0):
     return cond()
 
 # 起動直後の状態
-check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.25")
+check("タイトル", window.windowTitle(), "T_VideoPlayer (TVP) v0.1.26")
 check("音量は保存値(無ければ50%)から", window.volume_slider.value(), 50)
 # 音量の前回値保持 (2026-12-20 TDF命令): 実キーで上げ、
 # 設定ファイルへ保存され、作り直した窓 (再起動相当) が
@@ -1253,10 +1253,11 @@ _playing = wait_for(lambda: window.player.playbackState()
 check("終了後に戻して再生できる", _playing, True)
 window.player.pause(); window.audio.setVolume(0)
 
-# v0.1.25: シークバー中心ずれ修正+現在地案A (2027-01-02
-# TDF、HVEと統一)。印はつまみ中心の移動範囲内
-# (幅400・つまみ24なら中心は12〜388)、現在地は
-# 小丸+中心縦線がその中心に来ることをピクセルで確認
+# v0.1.26: 現在地は菱形・白 (2027-01-02 TDF決定)。
+# 印はつまみ中心の移動範囲内 (幅400・つまみ24なら
+# 中心は12〜388)、菱形は黒枠なし・全体白で上下の
+# 頂点が帯の上下に接触、中心縦線は濃い灰色で形の中
+# だけ。白楕円つまみの二重描きが無いことも確認
 _seek = tvp.SeekSlider(Qt.Orientation.Horizontal)
 _seek.setRange(0, 1000)
 _seek.setFixedHeight(32)
@@ -1284,22 +1285,27 @@ for _value, _want_x in ((0, 12), (100, 50), (500, 200),
                         (1000, 388)):
     _seek.setValue(_value); app.processEvents()
     _img = _seek.grab().toImage()
-    _white_cols = [
-        x for x in range(_img.width())
-        if sum(1 for y in range(_img.height())
-               if _img.pixelColor(x, y).red() > 250
-               and _img.pixelColor(x, y).green() > 250
-               and _img.pixelColor(x, y).blue() > 250) >= 14]
-    check(f"現在地中心線 value={_value} は{_want_x}付近",
-          bool(_white_cols)
-          and min(abs(x - _want_x) for x in _white_cols) <= 2
-          and max(abs(x - _want_x) for x in _white_cols) <= 3,
-          True)
-    # 小丸: 中心の上下7pxに黒い縁/中心線がある
     _cy = _img.height() // 2
-    check(f"現在地小丸 value={_value}",
-          _img.pixelColor(_want_x, _cy).red() < 60,
-          True)
+    _white = [(x, y) for x in range(_img.width())
+              for y in range(_img.height())
+              if _img.pixelColor(x, y).red() > 250
+              and _img.pixelColor(x, y).green() > 250
+              and _img.pixelColor(x, y).blue() > 250]
+    _xs = [p[0] for p in _white]; _ys = [p[1] for p in _white]
+    # 菱形の横幅は中心±8px (白楕円24px幅が残れば±12)
+    check(f"菱形の中心・幅 value={_value}",
+          bool(_xs) and abs((min(_xs) + max(_xs)) / 2 - _want_x) <= 2
+          and max(_xs) - min(_xs) <= 17, True)
+    # 上下の頂点が帯の上下 (中心±10px) に接触。
+    # 頂点付近は細く純白にならないので、純白の範囲が
+    # 帯の内側で上下に十分広がることで確認
+    check(f"菱形の上下 value={_value}",
+          bool(_ys) and min(_ys) >= _cy - 11
+          and max(_ys) <= _cy + 11
+          and max(_ys) - min(_ys) >= 13, True)
+    # 中心縦線は濃い灰色
+    check(f"菱形の中心線 value={_value}",
+          40 < _img.pixelColor(_want_x, _cy).red() < 110, True)
 _seek.close()
 
 print("FAILURES:", fails if fails else "none")

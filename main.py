@@ -103,7 +103,7 @@ from PySide6.QtWidgets import (
 import mytools_common as mc
 
 APP_NAME = "T_VideoPlayer (TVP)"
-VERSION = "0.1.25"
+VERSION = "0.1.26"
 BUILD_DATE = "2027-01-02"
 DEFAULT_FONT_SIZE = 14
 # 音量は前回値を覚えて次回起動時もその値で始める
@@ -1122,8 +1122,9 @@ class SeekSlider(QSlider):
     AからBの範囲は緑の帯、AとBの位置には緑の印を付ける。
     片方だけ付けた時はその位置に印だけ出す。そうしないと
     区間がどこか分からない、というTDFの指摘から。
-    現在地は案A (小さい丸+中心の縦線、HVEと統一。
-    2027-01-02 TDF)。印と帯はつまみ中心の移動範囲に
+    現在地は菱形・白 (黒枠なし・全体白、上下の頂点が
+    帯の上下に接触、中心縦線は濃い灰色で形の中だけ。
+    2027-01-02 TDF決定)。印と帯はつまみ中心の移動範囲に
     合わせる (溝の全幅で計算すると両端で中心とずれる)。
     """
 
@@ -1189,24 +1190,27 @@ class SeekSlider(QSlider):
                 continue
             x = int(round(x_of(ratio)))
             painter.drawLine(x, 1, x, self.height() - 2)
-        # 現在地 案A: 小さい丸+中心縦線 (埋もれないよう最後。
-        # HVEと同じ形)
+        # 現在地 菱形・白 (2027-01-02 TDF決定): 黒枠なし・
+        # 全体白、上下の頂点が帯 (溝+4px) の上下に接触。
+        # 中心縦線は濃い灰色で菱形の中だけ。標準の白楕円
+        # つまみは透明にして二重描きを消す (つかめる範囲と
+        # 中心移動範囲は幅24pxのまま維持)
         span = max(1, self.maximum() - self.minimum())
         ratio = (self.value() - self.minimum()) / span
         x = x_of(ratio)
         cy = groove.center().y()
-        painter.setPen(QPen(QColor(20, 20, 20), 4))
-        painter.drawLine(int(round(x)), 1,
-                         int(round(x)), self.height() - 2)
-        painter.setPen(QPen(QColor(255, 255, 255), 2))
-        painter.drawLine(int(round(x)), 1,
-                         int(round(x)), self.height() - 2)
-        painter.setPen(QPen(QColor(20, 20, 20), 2))
+        half_h = max(8, groove.height() + 4) / 2
+        half_w = 8
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(255, 255, 255))
-        painter.drawEllipse(QPointF(x, cy), 7, 7)
-        painter.setPen(QPen(QColor(20, 20, 20), 2))
-        painter.drawLine(int(round(x)), int(cy - 7),
-                         int(round(x)), int(cy + 7))
+        painter.drawPolygon(QPolygonF([
+            QPointF(x, cy - half_h),
+            QPointF(x + half_w, cy),
+            QPointF(x, cy + half_h),
+            QPointF(x - half_w, cy)]))
+        painter.setPen(QPen(QColor(70, 70, 70), 2))
+        painter.drawLine(int(round(x)), int(round(cy - half_h)),
+                         int(round(x)), int(round(cy + half_h)))
         painter.end()
 
 
@@ -1481,7 +1485,8 @@ class IconButton(ControlButton):
                 self.badge)
 
 
-# シークバーは太く、進んだ分は緑、つまみは白い楕円
+# シークバーは太く、進んだ分は緑。現在地は菱形・白を
+# 自前で描くので、標準つまみは透明 (幅は維持)
 SEEK_SLIDER_STYLE = (
     "QSlider::groove:horizontal { height: 16px;"
     " background: #464c56; border-radius: 8px; }"
@@ -1490,8 +1495,8 @@ SEEK_SLIDER_STYLE = (
     "QSlider::add-page:horizontal { height: 16px;"
     " background: #464c56; border-radius: 8px; }"
     "QSlider::handle:horizontal { width: 24px; height: 32px;"
-    " margin: -8px 0px; background: #f0f0f0;"
-    " border: none; border-radius: 12px; }")
+    " margin: -8px 0px; background: transparent;"
+    " border: none; }")
 
 # 音量スライダーも太めで、進んだ分は緑
 # 音量バーは縦 (2026-12-17 TDF決定)。カーソル上下で音量、
